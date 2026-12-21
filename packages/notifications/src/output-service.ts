@@ -32,16 +32,17 @@ function digestBody(text: string) {
   // A single oversized item still owns one receipt. Never split a grapheme or a link.
   const prefix = text.slice(0, limit - 1);
   const link = prefix.lastIndexOf('[');
-  const destination = text.indexOf('](', link);
+  // A label must end on the same line, before any unrelated bracket.
+  const label = link < 0 ? undefined : /^\[[^\[\]\r\n]*\]\(/.exec(text.slice(link));
   let end =
-    link >= 0 && destination >= 0 && text.indexOf(')', destination) >= prefix.length
-      ? link
-      : prefix.length;
-  const url =
-    end === prefix.length && /\S/.test(text[prefix.length]!)
-      ? prefix.search(/https?:\/\/\S*$/i)
-      : -1;
-  if (url >= 0) end = Math.min(end, url);
+    label && text.indexOf(')', link + label[0].length) >= prefix.length ? link : prefix.length;
+  if (end === prefix.length && /\S/.test(text[end]!)) {
+    // Search only the trailing token, without rescanning long runs of URL prefixes.
+    let token = prefix.length;
+    while (token > 0 && /\S/.test(prefix[token - 1]!)) token--;
+    const url = prefix.slice(token).search(/https?:\/\//i);
+    if (url >= 0) end = token + url;
+  }
   const boundary = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
     .segment(text)
     .containing(end);
@@ -1249,7 +1250,12 @@ export function createOutputService(deps: OutputDependencies): OutputService {
       };
       const deliveryId = hash(['digest', context.principalId, batch]);
       // Reserve every member atomically before crossing the conversation write boundary.
-      await tx(context, async (t) => {
+      const delayed = await tx(context, async (t) => {
+        const preferences = storedSettings(
+          (await t.get<OutputSettings>('output-settings', context.principalId))?.value,
+        );
+        const openAt = nextWindow(now(), preferences);
+        if (openAt) return openAt;
         if (!(await t.get(batches, deliveryId)))
           await t.put(batches, { id: deliveryId, expectedRevision: null, value: batch });
         for (const r of members) {
@@ -1262,9 +1268,9 @@ export function createOutputService(deps: OutputDependencies): OutputService {
           value.expression = r.expression!;
           await t.put(collection, { id: r.requestId, expectedRevision: row.revision, value });
         }
+        return undefined;
       });
       if (closed) return;
-      const delayed = nextWindow(now(), await service.settings(context));
       if (delayed) return postpone(members, delayed);
       const receipt = await digest.append(context, conversationId, deliveryId, batch.text);
       await settle(batch, deliveryId, receipt);

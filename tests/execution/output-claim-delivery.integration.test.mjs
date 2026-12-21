@@ -1705,3 +1705,106 @@ test('an unavailable scheduler does not hold up delivery; the window closes on t
   await f.create().resume(context);
   assert.deepEqual(e.outcomes(), [[r.requestId, 'no_conversation_activity', undefined, undefined]]);
 });
+
+test('digest review regression: quiet hours start during validation', async (t) => {
+  const f = await digestFixture(t);
+  const a = await f.queue('pending');
+  f.state.time = new Date(a.nextReviewAt);
+  const resolve = f.deps.resolve;
+  f.deps.resolve = async (...args) => {
+    f.deps.resolve = resolve;
+    await f.service.settings(context, { quietEnabled: true, quietStart: 18, quietEnd: 8 });
+    return resolve(...args);
+  };
+  await digestTimer(f, a.requestId)();
+  const end = new Date(2026, 10, 24, 8).toISOString();
+  assert.equal(f.messages.length, 0);
+  const row = await f.service.get(context, a.requestId);
+  assert.equal(row.nextReviewAt, end);
+  assert.equal(row.deferReason, 'quiet_hours');
+  assert.deepEqual(
+    [...f.state.scheduled.values()].map((x) => x.at),
+    [end],
+  );
+  const batches = await f.storage.transaction(context, (tx) =>
+    tx.list('output-digests', { limit: 1 }),
+  );
+  assert.equal(batches.items.length, 0);
+  f.state.time = new Date(end);
+  await digestTimer(f, a.requestId)();
+  assert.equal(f.messages.length, 1);
+  assert.equal((await f.service.get(context, a.requestId)).status, 'written');
+  assert.deepEqual(f.state.errors, []);
+});
+
+test('digest review regression: unrelated brackets before a later link', async (t) => {
+  for (const start of ['[NOTE] ', '[open\n', '[open\r\n']) {
+    const f = await digestFixture(t);
+    const text =
+      start + 'a'.repeat(32000) + (start === '[NOTE] ' ? ' [ref' : '') + '](https://example.com)';
+    const a = await f.queue(text);
+    f.state.time = new Date(a.nextReviewAt);
+    await digestTimer(f, a.requestId)();
+    assert.equal(f.messages[0].text.length, 32000);
+    assert.equal(f.messages[0].text, '- ' + text.slice(0, 31997) + '\u2026');
+  }
+});
+
+test('output reviewer expands a stored Main digest with readMessageIds', async (t) => {
+  const { createUnifiedOutput } = await import(
+    '../../apps/runtime-service/dist/bootstrap/conversations/unified-output.js'
+  );
+  const { createConversationService } = await import('../../packages/conversations/dist/index.js');
+  const f = await fixture(t);
+  const conversations = createConversationService({
+    storage: f.storage,
+    runtimeProfileId: 'test',
+    execution: { async close() {} },
+  });
+  const main = await conversations.main(context);
+  const digest = await conversations.appendExternalMessage(context, {
+    conversationId: main.conversationId,
+    messageKey: 'batch',
+    sourceRef: 'output-digest:batch',
+    text: '- orchard ' + 'a'.repeat(500) + ' expanded detail',
+  });
+  const prompts = [];
+  const service = createUnifiedOutput({
+    storage: f.storage,
+    scheduler: () => ({ clock: { schedule() {}, cancel() {} } }),
+    conversations: {
+      main: async () => ({ ...main, runtimeProfileId: 'test', runtimeModel: { id: 'reviewer' } }),
+      get: async () => ({ purpose: 'history' }),
+      outputMessages: (ctx, query) => conversations.outputMessages(ctx, query),
+      notifyRunUpdated: async () => {},
+      deliver: async () => {},
+    },
+    runtimes: {
+      nativeInferenceModels: async () => [],
+      complete: async (_ctx, _profile, call) => {
+        prompts.push(call.prompt);
+        return JSON.stringify(
+          prompts.length === 1
+            ? { readMessageIds: [digest.messageId] }
+            : { decision: 'digest', reason: 'routine' },
+        );
+      },
+    },
+  });
+  try {
+    await service.settings(context, { quietEnabled: false });
+    const row = await service.request(
+      context,
+      { content: { type: 'text', text: 'routine' }, reason: 'update' },
+      { origin: { ...origin, conversationId: 'side' }, callId: 'routine' },
+    );
+    await settled(service, row.requestId);
+    assert.equal(prompts.length, 2);
+    assert.equal(prompts[0].match(/orchard/g)?.length, 1);
+    assert.doesNotMatch(prompts[0], /expanded detail/);
+    assert.equal(prompts[1].match(/expanded detail/g)?.length, 1);
+  } finally {
+    await service.close();
+    await conversations.close();
+  }
+});
