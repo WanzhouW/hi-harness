@@ -427,6 +427,12 @@ async function verifyModelSetup(language) {
     const toImport = () => press(button('settings.modelSettings.importGpt'));
     const cancel = () => press(button('desktop.action.cancel'));
     const submit = () => dialog.querySelector('[type=submit]');
+    const pointerDown = (target) =>
+      target.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    const releaseOnBackdrop = async () => {
+      dialog.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+      await press(dialog);
+    };
     const checkWriteLock = async (switchKey) => {
       if (
         !submit().disabled ||
@@ -435,6 +441,9 @@ async function verifyModelSetup(language) {
       )
         throw Error('Write controls unlocked');
       await press(submit());
+      pointerDown(dialog);
+      await releaseOnBackdrop();
+      if (!button(switchKey)?.disabled) throw Error('Backdrop dismissed a pending write');
     };
     const choose = async (label, text) => {
       const trigger = [...dialog.querySelectorAll('[role=combobox]')].find(
@@ -471,7 +480,12 @@ async function verifyModelSetup(language) {
     ].map((el) => el?.disabled ?? 'missing');
     if (blocked.some(Boolean))
       throw Error('Pending discovery blocked key, provider, cancel, import: ' + blocked);
+    // The new view can shrink under a pointer that started inside the form.
+    pointerDown(button('settings.modelSettings.importGpt'));
     await toImport();
+    await releaseOnBackdrop();
+    if (!button('settings.modelSettings.addModel') || !password())
+      throw Error('Changing modes dismissed the form');
     await tick();
     const saved = requests.at(-1);
     if (saved.credential.configurationId !== 'saved') throw Error('Expected saved credential');
@@ -611,6 +625,14 @@ async function verifyModelSetup(language) {
     if (dialog.querySelector('.model-row-edit')) throw Error('Expected setup view');
     await press(button('settings.modelSettings.importGpt'));
     await press(button('desktop.action.cancel'));
+    await add();
+    pointerDown(password());
+    await releaseOnBackdrop();
+    if (!password()) throw Error('Dragging out of an input dismissed the form');
+    pointerDown(dialog);
+    await releaseOnBackdrop();
+    if (password() || !button('settings.modelSettings.addModel'))
+      throw Error('Backdrop click did not return to setup');
     await act(async () => root.render(<ModelSettingsPanel key="inline" {...panel} actionsOnly />));
     await act(async () =>
       document.querySelector('.model-settings-actions button:last-child').click(),

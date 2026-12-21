@@ -67,6 +67,7 @@ export function SettingsFormHost({
   const close = useRef<(() => void) | undefined>(undefined);
   const closing = useContext(OverlayClosingContext);
   const dialog = useRef<HTMLDialogElement>(null);
+  const pressedBackdrop = useRef(false);
   const titleId = useId();
   const descriptionId = useId();
   useLayoutEffect(() => {
@@ -107,8 +108,12 @@ export function SettingsFormHost({
         event.stopPropagation();
         close.current?.();
       }}
+      onPointerDownCapture={(event) => {
+        // Switching tabs can resize the dialog between pointer down and click.
+        pressedBackdrop.current = event.target === event.currentTarget;
+      }}
       onClick={(event) => {
-        if (event.target === event.currentTarget) close.current?.();
+        if (pressedBackdrop.current && event.target === event.currentTarget) close.current?.();
       }}
     >
       <FormHost.Provider value={{ titleId, descriptionId, close }}>{children}</FormHost.Provider>
