@@ -159,8 +159,9 @@ export function createUnifiedOutput(options: {
   const outputs = createOutputService({
     digest: {
       main: async (context) => (await conversations.main(context)).conversationId,
-      append: (context, conversationId, messageKey, text) =>
+      append: (context, conversationId, messageKey, text, beforeCommit) =>
         conversations.appendExternalMessage(context, {
+          beforeCommit,
           conversationId,
           messageKey,
           text,

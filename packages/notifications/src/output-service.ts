@@ -70,6 +70,7 @@ function waitingDigest(r: Record) {
 }
 interface Record extends OutputResult {
   digestKey?: string;
+  digestRevision?: number;
   digestTarget?: string;
   callId: string;
   mergedVersion?: number;
@@ -116,6 +117,7 @@ export interface OutputDependencies {
       conversationId: string,
       messageKey: string,
       text: string,
+      beforeCommit: (tx: StorageTransaction) => Promise<void>,
     ): Promise<{ messageId: string; createdAt: string }>;
   };
   independentActions?(
@@ -224,6 +226,7 @@ const key = (context: RequestContext, id: string) => `${dataScopeKey(context.sco
 function result(record: Record): OutputResult {
   const {
     digestKey: _digestKey,
+    digestRevision: _digestRevision,
     digestTarget: _digestTarget,
     callId: _callId,
     principalId: _p,
@@ -1080,6 +1083,15 @@ export function createOutputService(deps: OutputDependencies): OutputService {
   async function drainDigests(context: RequestContext, cutoff: number) {
     if (!deps.digest || !deps.reconcileConversation) throw new Error('output_digest_unavailable');
     const batches = 'output-digests';
+    const superseded = new Error('output_digest_superseded');
+    function matches(current: Record, member: Record) {
+      return (
+        waitingDigest(current) &&
+        current.version === member.version &&
+        current.digestKey === member.digestKey &&
+        current.digestRevision === member.digestRevision
+      );
+    }
     async function settle(
       batch: DigestBatch,
       deliveryId: string,
@@ -1135,8 +1147,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
     const settings = await service.settings(context);
     function finishPending(member: Record, change: (v: Record) => void) {
       return finish(context, member.requestId, (v) => {
-        if (!waitingDigest(v) || v.version !== member.version || v.digestKey !== member.digestKey)
-          return false;
+        if (!matches(v, member)) return false;
         change(v);
       });
     }
@@ -1151,11 +1162,17 @@ export function createOutputService(deps: OutputDependencies): OutputService {
     }
     const quiet = nextWindow(now(), settings);
     async function retry(rows: Record[], error: unknown) {
-      deps.onError(error);
+      // A recovering host can stop after revocation. Keep a bounded fallback for pending rows.
+      if (error !== superseded) deps.onError(error);
       const retryAt = new Date(+now() + 30_000).toISOString();
       for (const row of rows) {
         const latest = await read(context, row.requestId);
-        if (waitingDigest(latest)) schedule(context, { ...latest, nextReviewAt: retryAt });
+        if (waitingDigest(latest)) {
+          schedule(
+            context,
+            latest.nextReviewAt! > retryAt ? latest : { ...latest, nextReviewAt: retryAt },
+          );
+        }
       }
     }
 
@@ -1250,29 +1267,49 @@ export function createOutputService(deps: OutputDependencies): OutputService {
       };
       const deliveryId = hash(['digest', context.principalId, batch]);
       // Reserve every member atomically before crossing the conversation write boundary.
-      const delayed = await tx(context, async (t) => {
+      const reservation = await tx(context, async (t) => {
         const preferences = storedSettings(
           (await t.get<OutputSettings>('output-settings', context.principalId))?.value,
         );
         const openAt = nextWindow(now(), preferences);
-        if (openAt) return openAt;
-        if (!(await t.get(batches, deliveryId)))
-          await t.put(batches, { id: deliveryId, expectedRevision: null, value: batch });
+        if (openAt) return { delayed: openAt };
+        const previous = await t.get<DigestBatch>(batches, deliveryId);
+        if (previous?.value.receipt) throw superseded;
+        const { revision } = await t.put(batches, {
+          id: deliveryId,
+          expectedRevision: previous?.revision ?? null,
+          value: batch,
+        });
         for (const r of members) {
           const row = await t.get<Record>(collection, r.requestId);
-          if (!row || row.value.version !== r.version || row.value.digestKey !== r.digestKey)
-            throw new Error('output_digest_changed');
+          if (!row || !matches(row.value, r)) throw new Error('output_digest_changed');
           const value = row.value;
           value.digestKey = deliveryId;
+          value.digestRevision = revision;
           if (r.actionOutcomes) value.actionOutcomes = r.actionOutcomes;
           value.expression = r.expression!;
           await t.put(collection, { id: r.requestId, expectedRevision: row.revision, value });
         }
-        return undefined;
+        return { revision };
       });
       if (closed) return;
-      if (delayed) return postpone(members, delayed);
-      const receipt = await digest.append(context, conversationId, deliveryId, batch.text);
+      if (reservation.delayed) return postpone(members, reservation.delayed);
+      const receipt = await digest.append(
+        context,
+        conversationId,
+        deliveryId,
+        batch.text,
+        async (t) => {
+          // Compete with recovery on the same row in the message transaction.
+          const current = await t.get<DigestBatch>(batches, deliveryId);
+          if (!current || current.revision !== reservation.revision) throw superseded;
+          await t.put(batches, {
+            id: deliveryId,
+            expectedRevision: current.revision,
+            value: current.value,
+          });
+        },
+      );
       await settle(batch, deliveryId, receipt);
     }
 
@@ -1284,16 +1321,28 @@ export function createOutputService(deps: OutputDependencies): OutputService {
       }
     }
     async function recover(key: string) {
-      const row = await tx(context, (t) => t.get<DigestBatch>(batches, key));
-      if (!row) throw new Error('missing_output_digest');
-      const batch = row.value;
-      // Reconcile first, even if sources or quiet hours changed after the append.
+      // Revoke any in-flight append before looking for its receipt. If the append
+      // won the transaction race, reconciliation below will see its committed message.
+      const { batch, members } = await tx(context, async (t) => {
+        const row = await t.get<DigestBatch>(batches, key);
+        if (!row) throw new Error('missing_output_digest');
+        const batch = row.value;
+        if (batch.receipt) return { batch, members: [] };
+        await t.put(batches, { id: key, expectedRevision: row.revision, value: batch });
+        // Snapshot here so a concurrent re-reservation cannot be cancelled by stale checks.
+        const members = await t.getMany<Record>(collection, batch.requestIds);
+        return { batch, members };
+      });
       const found = batch.receipt ?? (await reconcile(context, batch.conversationId, key));
       if (found) return settle(batch, key, found);
       const remaining: Record[] = [];
-      for (const id of batch.requestIds) {
-        const member = await read(context, id);
-        if (!waitingDigest(member) || member.digestKey !== key) continue;
+      for (const { value: member } of members) {
+        if (
+          member.principalId !== context.principalId ||
+          !waitingDigest(member) ||
+          member.digestKey !== key
+        )
+          continue;
         try {
           if (await check(member)) remaining.push(member);
         } catch (error) {

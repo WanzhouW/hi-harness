@@ -288,6 +288,87 @@ test('two output services racing a reserved digest share a single external write
   }
 });
 
+for (const committed of [false, true]) {
+  test(
+    'digest recovery with changed membership ' + (committed ? 'after commit' : 'before commit'),
+    async (t) => {
+      const { createConversationService } = await import(
+        '../../packages/conversations/dist/index.js'
+      );
+      const f = await digestFixture(t);
+      const conversations = createConversationService({
+        storage: f.storage,
+        runtimeProfileId: 'test',
+        execution: { async close() {} },
+      });
+      t.after(() => conversations.close());
+      const { conversationId } = await conversations.main(context);
+      f.deps.digest.main = async () => conversationId;
+      f.deps.reconcileConversation = (...args) => conversations.findExternalMessage(...args);
+      const x = await f.queue('X');
+      const y = await f.queue('Y');
+      const first = digestTimer(f, x.requestId);
+      const other = f.create();
+      await other.resume(context);
+      const second = digestTimer(f, y.requestId);
+      // Host B also registered X on resume. Fire that already queued callback last.
+      const stale = digestTimer(f, x.requestId);
+      const keys = [];
+      f.deps.digest.append = async (ctx, id, messageKey, text, beforeCommit) => {
+        keys.push(messageKey);
+        const write = () =>
+          conversations.appendExternalMessage(ctx, {
+            conversationId: id,
+            messageKey,
+            text,
+            sourceRef: 'output-digest:' + messageKey,
+            beforeCommit,
+          });
+        if (keys.length > 1) return write();
+        const receipt = committed ? await write() : undefined;
+        const resolve = f.deps.resolve;
+        f.deps.resolve = async (...args) =>
+          args[1].content.text === 'X' ? { valid: false } : resolve(...args);
+        await second();
+        return receipt ?? write();
+      };
+      f.state.time = new Date(x.nextReviewAt);
+      await first();
+      await stale();
+      const snapshot = async () => (await conversations.snapshot(context, conversationId)).messages;
+      const messages = await snapshot();
+      assert.deepEqual(
+        messages.flatMap((m) => m.text.split('\n')).sort(),
+        committed ? ['- X', '- Y'] : ['- Y'],
+      );
+      assert.equal(messages.length, 1);
+      assert.equal(new Set(keys).size, committed ? 1 : 2);
+      const original = await conversations.findExternalMessage(context, conversationId, keys[0]);
+      assert.equal(original?.messageId, committed ? messages[0].messageId : undefined);
+      assert.ok(
+        [...f.state.scheduled.values()].every((timer) => Date.parse(timer.at) > +f.state.time),
+      );
+      await f.service.close();
+      await other.close();
+      const restarted = f.create();
+      await restarted.resume(context);
+      const result = await settled(restarted, y.requestId);
+      assert.equal(result.status, 'written');
+      assert.equal(result.deliveries[0].messageId, messages[0].messageId);
+      assert.equal(
+        (await restarted.get(context, x.requestId)).status,
+        committed ? 'written' : 'cancelled',
+      );
+      assert.equal((await snapshot()).length, 1);
+      assert.equal(keys.length, committed ? 1 : 2);
+      assert.ok(
+        [...f.state.scheduled.values()].every((timer) => Date.parse(timer.at) > +f.state.time),
+      );
+      assert.deepEqual(f.state.errors, []);
+    },
+  );
+}
+
 test('a second Node process exits after settling one digest member while the writer is interrupted', async (t) => {
   const f = await digestFixture(t);
   const a = await f.queue('one');
