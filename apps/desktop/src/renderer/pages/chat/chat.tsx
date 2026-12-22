@@ -39,7 +39,7 @@ import { runtimeIcons } from '../harnesses/harness-settings.js';
 import { currentRunProgress, progressLabel, runToolLabel } from './run-progress.js';
 import { toolFailure, runToolNotice } from '../diagnostics/tool-diagnostics.js';
 import {
-  ChatImage,
+  AttachmentDrafts,
   attachmentMarkdown,
   chooseChatFiles,
   attachmentRequest,
@@ -98,6 +98,7 @@ import { ChatMessages, type ChatMessagesHandle } from './chat-messages.js';
 import {
   chatNavigationTurns,
   chatTimeline,
+  sidechatRunPresentation,
   sidechatDisplayTitle,
   latestAssistantReply,
   sidechatDisplayMessages,
@@ -1643,9 +1644,13 @@ export function ChatView({
     () => currentRunProgress(chat?.events, chat?.runId, replyVisible),
     [chat?.events, chat?.runId, replyVisible],
   );
-  const toolNotice = chat && runToolNotice(chat);
+  const toolNotice = chat && runToolNotice(chat, runToolLabel);
   const currentRun = chat?.runs?.find((run) => run.runId === chat.runId);
-  const failedTools = currentRun?.failedToolCalls ?? 0;
+  const { sidechatRunRows, failedTools } = sidechatRunPresentation(
+    rows,
+    historyKind ? chat?.runs : undefined,
+    currentRun,
+  );
   useEffect(() => {
     setSlowProgress(false);
     if (chat?.status !== 'starting' && chat?.status !== 'running') return;
@@ -1921,17 +1926,6 @@ export function ChatView({
     }
   }
   const fork = useSidechatFork(client, onOpenSidechat, scopeKey, navigationGuard);
-  const sidechatRunRows = new Map<string, ChatSnapshot['messages'][number]>();
-  if (historyKind) {
-    const runIds = new Set(chat?.runs?.map((run) => run.runId));
-    for (const { message, showSource } of rows) {
-      const id = message.runId;
-      if (!id || !runIds.has(id) || message.card || showSource) continue;
-      const current = sidechatRunRows.get(id);
-      if (!current || (current.role === 'user' && message.role === 'assistant'))
-        sidechatRunRows.set(id, message);
-    }
-  }
   const cardInputLocked =
     chat?.messages.some(({ card }) => {
       if (!card || card.response || !card.payload.interactionLock?.disableInput) return false;
@@ -3437,6 +3431,7 @@ export function ChatView({
                 )}
               {message.runId && sidechatRunRows.get(message.runId) === message && (
                 <ManagedSidechatRunSummary
+                  key={message.runId}
                   events={chat?.events}
                   run={chat?.runs?.find((item) => item.runId === message.runId)}
                   runId={message.runId}
@@ -3807,29 +3802,13 @@ export function ChatView({
               void send();
             }}
           >
-            {attachments.length > 0 && (
-              <div className="attachment-drafts">
-                {attachments.map((file) => (
-                  <span className="attachment-draft" key={file.path}>
-                    {file.kind === 'image' ? (
-                      <ChatImage path={file.path} name={file.name} />
-                    ) : (
-                      <span>{file.name}</span>
-                    )}
-                    <button
-                      type="button"
-                      aria-label={t('desktop.chat.remove') + file.name}
-                      onClick={() =>
-                        setAttachments((items) => items.filter((item) => item.path !== file.path))
-                      }
-                    >
-                      ×
-                    </button>
-                  </span>
-                ))}
-              </div>
-            )}
-            {attachmentBusy && <p role="status">{t('desktop.chat.attachingFiles')}</p>}
+            <AttachmentDrafts
+              attachments={attachments}
+              attachmentBusy={attachmentBusy}
+              onRemove={(path) =>
+                setAttachments((items) => items.filter((item) => item.path !== path))
+              }
+            />
             {quote && (
               <QuoteBlock
                 quote={quote.preview}

@@ -80,6 +80,7 @@ export interface ChatSendReceiptOptions {
 /** updatedAt 缺省表示文件尚未写入，text 为默认模板。 */
 export interface MemoryDocument {
   configuredSoul?: string;
+  profileEntries?: Array<{ memoryId: string; title: string; summary: string }>;
   file: 'agent' | 'user';
   text: string;
   updatedAt?: string;
@@ -766,7 +767,10 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       return get(conversationId);
     },
     pluginCatalog: () => request<readonly PluginCatalogEntry[]>('/v1/plugins/catalog'),
-    themes: () => request<import('@hi-harness/contracts').ThemeCatalog>('/v1/themes'),
+    themes: (currentOnly = false) =>
+      request<import('@hi-harness/contracts').ThemeCatalog>(
+        currentOnly ? '/v1/themes/current' : '/v1/themes',
+      ),
     applyTheme: (id: string, contentDigest: string, failedDigest?: string) =>
       request('/v1/themes/apply', 'POST', {
         id,
