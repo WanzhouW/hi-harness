@@ -1,0 +1,89 @@
+import { isAbsolute } from 'node:path';
+import {
+  AcpRpcError,
+  AcpSessionDriver,
+  type AcpInitializeResult,
+  type AcpStartOptions,
+} from '@hi-harness/harness-adapter/driver-acp';
+import type { Snapshot } from '@hi-harness/harness-adapter/driver';
+import type { HarnessConfiguration } from '@hi-harness/harness-driver-mimo/contract';
+
+export class MiMoDriver extends AcpSessionDriver {
+  constructor(private readonly config: HarnessConfiguration) {
+    const args = [...(config.commandArgs ?? [])];
+    if (args.some((arg) => arg === '--cwd' || arg.startsWith('--cwd=')))
+      throw new Error('Configure the MiMo workspace through the trusted profile');
+    super('mimo', { ...config, commandArgs: args }, 'mimo', 'Xiaomi MiMo Code');
+  }
+
+  protected override buildStartArgs() {
+    return [...(this.options.commandArgs ?? []), 'acp'];
+  }
+
+  protected override async buildEnv(
+    signal: AbortSignal | undefined,
+    sessionEnv: Snapshot['env'],
+    cwd: string,
+  ) {
+    // A client-supplied history path must never become the CLI's project configuration root.
+    if (
+      cwd !== this.options.cwd &&
+      (!isAbsolute(cwd) || !(await this.config.isManagedWorkspace?.(cwd)))
+    )
+      throw new Error('MiMo Code requires the trusted profile workspace');
+    const shell = await this.options.shellEnvironment?.prepare(
+      signal ?? new AbortController().signal,
+      sessionEnv,
+      cwd,
+    );
+    return { ...(this.options.env ?? process.env), ...shell, ...sessionEnv };
+  }
+
+  protected override launchClient(options: AcpStartOptions) {
+    return super.launchClient({
+      ...options,
+      mapRpcError: (error) => {
+        // Provider responses may include private request data. Keep only safe classifications.
+        const reason = this.mapFailureReason(error);
+        return new AcpRpcError(
+          error.code,
+          reason === 'model_authorization_failed'
+            ? 'Sign in on the Runtime host with mimo auth login'
+            : reason,
+        );
+      },
+    });
+  }
+
+  protected override mapFailureReason(error: unknown) {
+    if (
+      error instanceof AcpRpcError &&
+      (error.code === -32000 || /authentication required|provider auth/i.test(error.message))
+    )
+      return 'model_authorization_failed' as const;
+    return super.mapFailureReason(error);
+  }
+
+  protected override isExpectedAuthDiscoveryError(error: AcpRpcError) {
+    return this.mapFailureReason(error) === 'model_authorization_failed';
+  }
+
+  // MiMo modes select agents (e.g. build or plan), not approval policies.
+  protected override mapPermissionMode() {
+    return undefined;
+  }
+
+  protected override isHostMcpToolCall() {
+    // Native permission metadata does not attest to the identity of an MCP server.
+    return false;
+  }
+
+  protected override supportsNativeSystemPromptAppend() {
+    return false;
+  }
+
+  protected override selectResumeMethod(caps: AcpInitializeResult['agentCapabilities']) {
+    // load restores the model from the last user message. resume may use a new default.
+    return caps?.loadSession ? ('session/load' as const) : ('session/resume' as const);
+  }
+}

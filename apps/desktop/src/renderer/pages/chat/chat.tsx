@@ -4092,7 +4092,9 @@ export function ChatView({
                 <Icon name="plus" />
               </button>
               {chat &&
-                (['codex', 'pi', 'claude-code', 'antigravity', 'gemini'].includes(chat.kind) ||
+                (['codex', 'pi', 'claude-code', 'antigravity', 'gemini', 'mimo'].includes(
+                  chat.kind,
+                ) ||
                   (chat.kind === 'opencode' && !!chat.permission)) && (
                   <PermissionMenu
                     label={t('desktop.chat.permission', {
@@ -4111,7 +4113,7 @@ export function ChatView({
                     onOpen={() => setFullConfirm(false)}
                   >
                     {(close) =>
-                      (chat.kind === 'pi' || chat.kind === 'opencode'
+                      (chat.kind === 'pi' || chat.kind === 'opencode' || chat.kind === 'mimo'
                         ? (['ask', 'full'] as const)
                         : (['ask', 'auto', 'full'] as const)
                       ).map((level) => (

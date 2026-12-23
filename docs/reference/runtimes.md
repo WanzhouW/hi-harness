@@ -26,6 +26,12 @@ Driver selection makes a runtime available for configuration. Its live capabilit
 
 See the [v1.2.0 driver list](https://github.com/hi-harness/hi-harness/blob/v1.2.0/distributions/public/harness.build.json). For a custom build, check `distributions/public/harness.build.json` in your checkout.
 
+## Xiaomi MiMo Code
+
+In a build with the `mimo` driver, open **Settings → Runtime**. The Runtime host looks for `mimo` on its PATH and in `~/.mimocode/bin`. Use a trusted working directory. Host credentials are available only to the single owner of a private Runtime with harness management enabled. The CLI reads its own provider, credentials and default model. If sign-in is required, run `mimo auth login` on that host, or use the terminal command shown to the administrator for a managed installation. Recheck the runtime and send a test message to verify access. Listing models alone cannot verify inference.
+
+Choose a model in a side chat to change that chat independently. MiMo keeps its native agent mode. In Ask mode, review tool requests before approving. Stop cancels the turn. After a disconnect, inspect any effects before retrying an uncertain request. The driver reloads saved sessions without resending the old prompt.
+
 ## Antigravity and Gemini CLI credentials
 
 **Development builds** from `main` add the Gemini CLI driver (`packages/harness-driver-gemini`) and support separate saved keys for Antigravity and Gemini CLI. In v1.2.0, Antigravity uses the existing CLI sign-in.

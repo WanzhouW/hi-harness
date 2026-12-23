@@ -49,7 +49,7 @@ async function main(
   const [command, directory, resources, nonce, port] = process.argv.slice(2);
   if (!directory || !resources) throw new Error('desktop_host_arguments_required');
   if (command === 'inspect-onboarding-harnesses') {
-    const { claudeCodeLoginCommand, createHarnessInstallations, harnessKinds } = await import(
+    const { terminalLoginCommand, createHarnessInstallations, harnessKinds } = await import(
       '@hi-harness/runtime-service/harness-installations'
     );
     const installations = createHarnessInstallations(directory, resources);
@@ -63,7 +63,8 @@ async function main(
         status[kind] = Boolean(entry && !entry.unsupportedOpenCode);
         if (entry?.unsupportedOpenCode) status.unsupportedOpenCode = entry.unsupportedOpenCode;
         if (kind === 'claude-code' && entry)
-          status.claudeCodeLoginCommand = claudeCodeLoginCommand(entry);
+          status.claudeCodeLoginCommand = terminalLoginCommand(entry);
+        if (kind === 'mimo' && entry) status.mimoLoginCommand = terminalLoginCommand(entry);
       }),
     );
     process.stdout.write(JSON.stringify(status));

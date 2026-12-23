@@ -22,6 +22,22 @@ Codex 在续聊和创建分支时会继承原线程的工具声明。如果旧�
 
 直接在原旁聊中继续即可，无需改写历史。读取记忆时请使用本轮召回提供的标签或明确的记忆路径。已过期的标签仍然失效。
 
+## 通过 ACP 接入小米 MiMo Code
+
+在构建清单中选择 `mimo`。Runtime 在配置的可信目录或已授权的主聊、Goal 工作区中启动 `mimo acp`，通过标准输入输出通信。CLI 管理凭据。如需登录，在 Runtime 主机上执行 `mimo auth login`。下面的示例只读取原生模型目录，不发送提示词。
+
+```ts
+const harness = createHarness('mimo', { cwd: trustedWorkspace });
+try {
+  const models = await harness.listModels();
+  console.log(models.find((model) => model.isDefault)?.id);
+} finally {
+  await harness.dispose();
+}
+```
+
+保留包含服务商的完整模型 ID。会话未指定模型时沿用原生默认值，切换时通过 ACP 应用受支持的变更。恢复时传入保存的会话回执及匹配的选项。断线可能导致执行结果未知，不要自动重发这一轮。详见 [Runtime 设置](../reference/runtimes.md)。
+
 ## OpenCode 2.x 和 DeepSeek Harness 的运行时指令
 
 这两个 ACP 驱动会将 `systemPrompt` 随原生用户消息发送。确认投递后，后续回合和 OpenCode 分支会沿用这份指令。检测到上下文压缩成功后，驱动会在下一轮请求中重新发送当前指令。

@@ -1,0 +1,130 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { createHarness } from '@hi-harness/harness-adapter';
+
+const fixture = fileURLToPath(new URL('./fixtures/mock-acp.mjs', import.meta.url));
+function setup(t, env = {}, args = []) {
+  const h = createHarness('mimo', {
+    cwd: process.cwd(),
+    command: process.execPath,
+    commandArgs: [fixture, ...args],
+    env,
+    timeoutMs: 5000,
+  });
+  t.after(() => h.dispose());
+  return h;
+}
+
+test('MiMo keeps the native default, preserves attachments and switches only the selected session', async (t) => {
+  const h = setup(t);
+  assert.equal((await h.describe()).availability, 'ready');
+  assert.equal((await h.listModels()).find((m) => m.isDefault).id, 'native/default');
+  const a = await h.createConversation({ systemPrompt: 'instructions' });
+  const b = await h.createConversation({ model: { id: 'native/other' } });
+  const first = JSON.parse(
+    (
+      await h.run(a.id, 'hello', {
+        inputBlocks: [
+          { type: 'resource_link', uri: 'file:///spec.md', name: 'spec.md' },
+          { type: 'image', mimeType: 'image/png', data: 'AQID' },
+          { type: 'text', text: 'hello' },
+        ],
+      })
+    ).text,
+  );
+  assert.deepEqual(first.types, ['text', 'resource_link', 'image', 'text']);
+  assert.equal(first.model, 'native/default');
+  assert.equal(JSON.parse((await h.run(b.id, 'side')).text).model, 'native/other');
+  await h.setSessionModel(a.id, { id: 'native/other' });
+  await assert.rejects(h.setSessionModel(a.id, { id: 'missing' }));
+  const next = JSON.parse((await h.run(a.id, 'next')).text);
+  assert.equal(next.model, 'native/other');
+  assert.equal(next.sessionId, first.sessionId);
+  assert.deepEqual(next.types, ['text']);
+});
+
+test('MiMo refuses a different workspace and never exposes provider errors', async (t) => {
+  const h = setup(t);
+  await assert.rejects(
+    h.createConversation({ cwd: dirname(process.cwd()) }),
+    /trusted profile workspace/,
+  );
+  for (const args of [['--cwd=..'], ['--cwd', '..']])
+    assert.throws(() => setup(t, {}, args), /trusted profile/);
+  const unauth = setup(t, { MOCK_MIMO_AUTH: 'new' });
+  assert.deepEqual(await unauth.listModels(), []);
+  await assert.rejects(unauth.createConversation(), /mimo auth login/);
+  const session = await h.createConversation();
+  const result = await h.run(session.id, 'auth');
+  assert.equal(result.failureReason, 'model_authorization_failed');
+  assert.match(result.failureDetails, /mimo auth login/);
+  assert.doesNotMatch(JSON.stringify(result), /private-provider-error/);
+});
+
+test('MiMo distinguishes native approval from host authorization and stops a streaming turn', async (t) => {
+  const h = setup(t);
+  let count = 0;
+  h.mount({
+    id: 'counter',
+    version: '1.0.0',
+    tools: [
+      {
+        name: 'increment',
+        description: 'Increment',
+        inputSchema: { type: 'object' },
+        execute: async () => ++count,
+      },
+    ],
+  });
+  const s = await h.createConversation({ permission: 'ask' });
+  for (const [input, decision, expected] of [
+    ['native', 'deny', 'reject'],
+    ['tool', 'deny', 'denied'],
+    ['tool', 'allow', 'executed'],
+  ]) {
+    const run = h.startRun(s.id, input, { authorizeTool: async () => 'ask' });
+    let approvals = 0;
+    for await (const e of run.events())
+      if (e.type === 'approval.requested') {
+        approvals++;
+        assert.equal(count, 0);
+        assert.equal(e.request.source, input);
+        await h.respondApproval(run.id, e.request.id, decision);
+      }
+    assert.equal(approvals, 1);
+    assert.equal((await run.result).text, expected);
+    assert.equal(count, decision === 'allow' ? 1 : 0);
+  }
+  const run = h.startRun(s.id, 'wait');
+  for await (const e of run.events()) if (e.type === 'text.delta') await h.interrupt(run.id);
+  assert.equal((await run.result).status, 'cancelled');
+  assert.equal((await h.run(s.id, 'again')).status, 'completed');
+});
+
+test('MiMo reloads a receipt after disconnection without replaying a prompt or accepting a different session', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'mimo-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const env = { MOCK_MIMO_LOG: join(dir, 'requests') };
+  const h = setup(t, env);
+  const s = await h.createConversation();
+  const receipt = structuredClone(s);
+  const first = JSON.parse((await h.run(s.id, 'first')).text);
+  const lost = await h.run(s.id, 'disconnect');
+  assert.equal(lost.status, 'unknown');
+  assert.equal(h.getSession(s.id).outcomeUnknown, true);
+  await assert.rejects(async () => h.run(s.id, 'retry'), /reconciliation required/);
+  await h.dispose();
+  const other = setup(t, { MOCK_MIMO_MISMATCH: '1' });
+  await assert.rejects(other.resumeSession(receipt), /different session/);
+  const fresh = setup(t, env);
+  const resumed = await fresh.resumeSession(receipt);
+  const next = JSON.parse((await fresh.run(resumed.id, 'new')).text);
+  assert.equal(next.sessionId, first.sessionId);
+  const methods = (await readFile(env.MOCK_MIMO_LOG, 'utf8')).trim().split('\n');
+  assert.equal(methods.filter((m) => m === 'session/prompt').length, 3);
+  assert.ok(methods.includes('session/load'));
+});

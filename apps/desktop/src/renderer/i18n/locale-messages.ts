@@ -3582,6 +3582,9 @@ export const zhCN = {
   'settings.runtime.pi': '使用已配置的模型，也可以添加新模型。',
   'settings.runtime.openclaw': '安装后连接 OpenClaw 网关。',
   'settings.runtime.gemini': '使用 Google 账号登录，或配置 API Key。',
+  'settings.runtime.mimo': '沿用小米 MiMo Code 的服务商和模型设置。仅在可信目录中运行。',
+  'settings.harnessSettings.mimoSignIn':
+    '如需登录，请在运行 Runtime 的电脑上打开终端并执行以下命令。检测到 CLI 不代表登录成功。',
   'settings.runtime.opencode': '连接服务主机上的 OpenCode，沿用已有凭据。',
   'settings.runtime.antigravity': '安装后使用 Google 账号登录。',
   'settings.runtime.dsh': '沿用已有的模型配置，或添加 API Key。',
@@ -7945,6 +7948,10 @@ export const en = {
   'settings.runtime.pi': 'Use an existing model or add a new one.',
   'settings.runtime.openclaw': 'Connect to the OpenClaw gateway after installation.',
   'settings.runtime.gemini': 'Sign in with Google or configure an API key.',
+  'settings.runtime.mimo':
+    'Use your Xiaomi MiMo Code provider and model settings. Run only in trusted directories.',
+  'settings.harnessSettings.mimoSignIn':
+    'If sign-in is required, run this command in a terminal on the Runtime host. CLI detection does not verify sign-in.',
   'settings.runtime.opencode':
     'Connect to OpenCode on the service host using your saved credentials.',
   'settings.runtime.antigravity': 'Sign in with your Google account after installing.',

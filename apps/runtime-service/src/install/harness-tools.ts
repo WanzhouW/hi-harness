@@ -73,15 +73,20 @@ export type InstallKind = InstallableHarnessKind;
 // Keep the original four installable statuses while including optional drivers selected by the distribution.
 export const harnessKinds = installableHarnessKinds.filter(
   (kind) =>
-    (kind !== 'dsh' && kind !== 'antigravity' && kind !== 'claude-code' && kind !== 'gemini') ||
+    (kind !== 'dsh' &&
+      kind !== 'antigravity' &&
+      kind !== 'claude-code' &&
+      kind !== 'gemini' &&
+      kind !== 'mimo') ||
     selectedHarnesses().includes(kind),
 );
 type ManagedInstallKind = Exclude<InstallKind, 'codex'>;
 type Entry = { command: string; args: string[] };
-export function claudeCodeLoginCommand(entry: Entry) {
+export function terminalLoginCommand(entry: Entry) {
   const command = [entry.command, ...entry.args].map(shellArgument).join(' ');
   return (windows ? '& ' : '') + command + ' auth login';
 }
+export { terminalLoginCommand as claudeCodeLoginCommand };
 
 const direct = (command: string): Entry => ({ command, args: [] });
 const executableNames = (kind: InstallKind): readonly string[] =>
@@ -101,6 +106,7 @@ const versions: Record<ManagedInstallKind, string> = {
   openclaw: '2026.10.9',
   antigravity: antigravityCliVersion,
   gemini: '0.73.0',
+  mimo: '0.1.15',
 };
 const piHashes: Record<string, string> = {
   'darwin-arm64': '56b5e194d485ced555667b8ba3276157a8272e9ecde9e001e428af80985bdd9b',
@@ -113,6 +119,11 @@ const piHashes: Record<string, string> = {
 
 const openCodePackage = '@opencode/cli';
 const claudeCodePackage = '@anthropic-ai/claude-code';
+const mimoPackage = '@mimo-ai/mimocode-' + platform;
+function mimoEntry(root: string) {
+  return direct(join(root, 'node_modules', mimoPackage, 'bin', windows ? 'mimo.exe' : 'mimo'));
+}
+
 // The npm package links its platform binary at bin/claude.exe on Unix as well as Windows.
 function claudeCodeEntry(root: string) {
   return direct(join(root, 'node_modules', claudeCodePackage, 'bin', 'claude.exe'));
@@ -125,6 +136,7 @@ function openCodeEntry(root: string, name = openCodePackage) {
 function* executableEntries(dir: string, name: string) {
   yield direct(join(dir, windows ? name + '.exe' : name));
   if (windows && name === 'claude') yield claudeCodeEntry(dir);
+  if (windows && name === 'mimo') yield mimoEntry(dir);
   if (windows && name === 'opencode') {
     // npm may only expose a .cmd shim. Probe its native executable directly.
     yield openCodeEntry(dir);
@@ -137,6 +149,7 @@ function managedEntry(kind: ManagedInstallKind, root: string): Entry {
   if (kind === 'pi') return direct(join(root, 'pi', windows ? 'pi.exe' : 'pi'));
   if (kind === 'opencode') return openCodeEntry(root);
   if (kind === 'claude-code') return claudeCodeEntry(root);
+  if (kind === 'mimo') return mimoEntry(root);
   const script =
     kind === 'dsh'
       ? '@deepseek-ai/dsh/lib/bin.js'
@@ -408,7 +421,8 @@ async function installPackage(
   progress.phase('preparing', 'npm');
   const installWith = await npmInstaller(scratch, undefined, progress);
   if (!usesPrivateNode(kind)) {
-    const name = kind === 'opencode' ? openCodePackage : claudeCodePackage;
+    const name =
+      kind === 'opencode' ? openCodePackage : kind === 'mimo' ? mimoPackage : claudeCodePackage;
     await installWith(process.execPath, stage, [name + '@' + versions[kind]]);
   } else {
     // npm can replace binaries in its target tree during lifecycle scripts. Keep Node outside it.
@@ -487,7 +501,13 @@ async function inspectHarness(kind: InstallKind, entry: Entry, signal?: AbortSig
         }
       });
     }
-    if (kind === 'pi' || kind === 'dsh' || kind === 'antigravity' || kind === 'gemini') {
+    if (
+      kind === 'pi' ||
+      kind === 'dsh' ||
+      kind === 'antigravity' ||
+      kind === 'gemini' ||
+      kind === 'mimo'
+    ) {
       return await withPrivateTempDirectory(async (cwd) => {
         const env = installEnvironment(cwd);
         if (kind === 'dsh') {
@@ -675,6 +695,11 @@ export function createHarnessInstallations(
     ]);
   }
   async function* candidates(kind: InstallKind, signal?: AbortSignal): AsyncGenerator<Entry> {
+    if (kind === 'mimo') {
+      for (const dir of (process.env.PATH ?? '').split(delimiter).filter(isAbsolute))
+        yield* executableEntries(dir, 'mimo');
+      yield* executableEntries(join(homedir(), '.mimocode', 'bin'), 'mimo');
+    }
     if (kind === 'opencode' || kind === 'claude-code') {
       // Prefer the host's unqualified command, even when an earlier directory has only opencode2.
       const path = (process.env.PATH ?? '').split(delimiter).filter(isAbsolute);
@@ -810,6 +835,7 @@ export function createHarnessInstallations(
       kind !== 'opencode' &&
       kind !== 'antigravity' &&
       kind !== 'gemini' &&
+      kind !== 'mimo' &&
       kind !== 'dsh' &&
       kind !== 'claude-code'
         ? kind === 'codex'

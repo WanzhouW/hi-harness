@@ -46,6 +46,7 @@ export interface RuntimeProfileConfiguration
     | (BuiltDriver<'pi'> & { historyDirectory?: string })
     | BuiltDriver<'antigravity'>
     | BuiltDriver<'gemini'>
+    | BuiltDriver<'mimo'>
     | BuiltDriver<'claude-code'>
     | (BuiltDriver<'codex'> & {
         /** Trusted host override for the history reader only. */
@@ -57,6 +58,8 @@ export interface RuntimeHarnessOptions extends RuntimeHostOptions {
   harnessInstallations?: import('./api.js').RuntimeServiceDependencies['harnessInstallations'];
   geminiDataRoot?: string;
   profiles: readonly RuntimeProfileConfiguration[];
+  isManagedWorkspace?(context: RequestContext, cwd: string): Promise<boolean>;
+  canUseHostCredentials?(context: RequestContext): Promise<boolean>;
   shellEnvironment?: (context: RequestContext) => ShellEnvironment;
   completeInference(
     harness: Harness,

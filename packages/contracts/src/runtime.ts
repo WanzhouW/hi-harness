@@ -9,6 +9,7 @@ export const runtimeKinds = [
   'claude-code',
   'antigravity',
   'gemini',
+  'mimo',
   'dsh',
 ] as const;
 export const installableHarnessKinds = [
@@ -19,6 +20,7 @@ export const installableHarnessKinds = [
   'claude-code',
   'antigravity',
   'gemini',
+  'mimo',
   'dsh',
 ] as const;
 export type InstallableHarnessKind = (typeof installableHarnessKinds)[number];
@@ -72,6 +74,8 @@ export type HarnessInstallationStatus = Partial<Record<InstallableHarnessKind, b
   installPlans?: Partial<Record<InstallableHarnessKind, HarnessInstallPlan>>;
   /** Only administrators receive the login command, which can include a private host path. */
   claudeCodeLoginCommand?: string;
+  /** Administrator-only command for terminal sign-in on the Runtime host. */
+  mimoLoginCommand?: string;
   /** Usable default on the Runtime host, across supported transports. */
   openCodeVersion?: string;
   /** Version of a local OpenCode CLI with a verified ACP connection. */

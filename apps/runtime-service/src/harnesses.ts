@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { isHhHistory, isRuntimeKind, dataScopeKey } from '@hi-harness/contracts';
+import { ApplicationError, isHhHistory, isRuntimeKind, dataScopeKey } from '@hi-harness/contracts';
 import {
   createHarness,
   harnessModelProtocols,
@@ -94,7 +94,7 @@ function configureRuntimeProfile(
 
   const geminiRoot = options.geminiDataRoot ?? options.harnessInstallations?.geminiDataRoot;
   async function entry(
-    kind: 'pi' | 'codex' | 'dsh' | 'antigravity' | 'claude-code' | 'opencode' | 'gemini',
+    kind: 'pi' | 'codex' | 'dsh' | 'antigravity' | 'claude-code' | 'opencode' | 'gemini' | 'mimo',
     native: { command?: string; commandArgs?: readonly string[]; env?: NodeJS.ProcessEnv },
     missingCliError = (): Error => new Error('harness_cli_missing'),
   ): Promise<{
@@ -132,7 +132,7 @@ function configureRuntimeProfile(
       commandArgs.push('--no-daemon');
     return {
       ...launch,
-      ...(kind === 'dsh' || kind === 'claude-code' || kind === 'opencode'
+      ...(kind === 'dsh' || kind === 'claude-code' || kind === 'opencode' || kind === 'mimo'
         ? { entryIdentity: await acpEntryIdentity(selected) }
         : {}),
       command: selected.command,
@@ -164,15 +164,20 @@ function configureRuntimeProfile(
         : (configured.kind === 'codex' ||
             configured.kind === 'antigravity' ||
             configured.kind === 'gemini' ||
+            configured.kind === 'mimo' ||
             configured.kind === 'claude-code' ||
             configured.kind === 'dsh') &&
           (!configured.options.command ||
             configured.options.command === configured.kind ||
             (configured.kind === 'antigravity' && configured.options.command === 'agy') ||
             (configured.kind === 'claude-code' && configured.options.command === 'claude'))),
-    ...((configured.kind === 'dsh' || configured.kind === 'gemini' || openCodeAcp) && {
+    ...((configured.kind === 'dsh' ||
+      configured.kind === 'gemini' ||
+      configured.kind === 'mimo' ||
+      openCodeAcp) && {
       deferSessionCreation: true,
     }),
+    ...(configured.kind === 'mimo' && { permissionModes: ['ask', 'full'] as const }),
     ...(openCodeAcp && { permissionModes: ['ask', 'full'] as const, reportsChildSessions: true }),
     ...(openCodeAcp && nativeHistory && { useConversationTranscript: true }),
     modelProtocols: protocols,
@@ -182,6 +187,7 @@ function configureRuntimeProfile(
       configured.kind === 'pi' ||
       configured.kind === 'antigravity' ||
       configured.kind === 'gemini' ||
+      configured.kind === 'mimo' ||
       configured.kind === 'claude-code' ||
       configured.kind === 'dsh' ||
       (configured.kind === 'opencode' && configured.options.transport === 'acp'),
@@ -193,7 +199,9 @@ function configureRuntimeProfile(
     ...(source && { referenceSource: source }),
     ...(configured.kind === 'pi' || openCodeAcp ? { defaultPermission: 'ask' as const } : {}),
     ...(configured.kind === 'antigravity' ? { defaultPermission: 'ask' as const } : {}),
-    ...(configured.kind === 'gemini' ? { defaultPermission: 'ask' as const } : {}),
+    ...(configured.kind === 'gemini' || configured.kind === 'mimo'
+      ? { defaultPermission: 'ask' as const }
+      : {}),
     ...(configured.kind === 'codex' &&
     (configured.options.approvalPolicy === undefined ||
       configured.options.approvalPolicy === 'on-request')
@@ -290,6 +298,7 @@ function configureRuntimeProfile(
     }),
     ...(configured.kind === 'codex' ||
     configured.kind === 'dsh' ||
+    configured.kind === 'mimo' ||
     configured.kind === 'claude-code'
       ? { artifactRoot: configured.options.cwd }
       : configured.kind === 'opencode'
@@ -314,6 +323,7 @@ function configureRuntimeProfile(
           configured.kind === 'registered' ||
           configured.kind === 'antigravity' ||
           configured.kind === 'gemini' ||
+          configured.kind === 'mimo' ||
           configured.kind === 'claude-code' ||
           configured.kind === 'dsh'
         )
@@ -481,14 +491,22 @@ function configureRuntimeProfile(
               ? { shellEnvironment: options.shellEnvironment(structuredClone(trusted)) }
               : {}),
           });
-        else if (config.kind === 'claude-code') {
-          const { entryIdentity: identity, ...resolved } = await entry(
-            'claude-code',
-            config.options,
-          );
+        else if (config.kind === 'claude-code' || config.kind === 'mimo') {
+          // MiMo always reads the provider and credentials of the OS user running the CLI.
+          if (
+            config.kind === 'mimo' &&
+            options.canUseHostCredentials &&
+            !(await options.canUseHostCredentials(trusted))
+          )
+            throw new ApplicationError('forbidden', 'runtime_profile_forbidden');
+          const managedWorkspace = options.isManagedWorkspace;
+          const { entryIdentity: identity, ...resolved } = await entry(config.kind, config.options);
           entryIdentity = identity;
-          harness = createHarness('claude-code', {
+          harness = createHarness(config.kind, {
             ...config.options,
+            ...(config.kind === 'mimo' && managedWorkspace
+              ? { isManagedWorkspace: (cwd: string) => managedWorkspace(trusted, cwd) }
+              : {}),
             ...resolved,
             ...(options.shellEnvironment
               ? { shellEnvironment: options.shellEnvironment(structuredClone(trusted)) }

@@ -13,11 +13,16 @@ import { artifactItems, previewArtifactFile, resolveProgressMediaForOrigin } fro
 import { createComputerUseAccess } from '@hi-harness/policy';
 import { createRuntimeSecretStore, prepareLocalCodexLogin } from '@hi-harness/credentials';
 import { randomBytes, generateKeyPairSync, createHash, randomUUID } from 'node:crypto';
-import { delimiter, join, dirname, resolve } from 'node:path';
+import { basename, delimiter, join, dirname, resolve } from 'node:path';
 import { openCodePaths } from '../install/opencode-setup.js';
 import { homedir } from 'node:os';
 import { z } from 'zod';
-import { prepareAgentWorkspace, readTextFile, writePrivateTextFile } from '@hi-harness/fs';
+import {
+  prepareAgentWorkspace,
+  resolveContainedLocalPath,
+  readTextFile,
+  writePrivateTextFile,
+} from '@hi-harness/fs';
 import { cleanLegacySkillCopies, withEnabledSkillSnapshot } from '@hi-harness/skills';
 import { createLogger } from '@hi-harness/observability';
 import { createRuntimeHost, type RuntimeProfileConfiguration } from '../harnesses.js';
@@ -117,7 +122,7 @@ const schema = z.strictObject({
       }),
       z.strictObject({
         profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
-        kind: z.literal('gemini'),
+        kind: z.enum(['gemini', 'mimo']),
         scope: scope.optional(),
         cwd: filePath,
         model: z.string().optional(),
@@ -225,6 +230,7 @@ export async function assembleRuntime(
     onTaskChanged?: NonNullable<import('@hi-harness/goals').GoalMutationHooks['onTaskChanged']>;
     memoryEvidence?: import('./memory/memory-read.js').IssuedMemoryEvidence;
     sharedProfiles?: boolean;
+    canUseHostCredentials?(context: RequestContext): Promise<boolean>;
     harnessInstallations?: import('../api.js').RuntimeServiceDependencies['harnessInstallations'];
     geminiDataRoot?: string;
     backgroundSubagentRecovery?: boolean;
@@ -277,6 +283,7 @@ export async function assembleRuntime(
               kind === 'codex' ||
               kind === 'antigravity' ||
               kind === 'gemini' ||
+              kind === 'mimo' ||
               kind === 'claude-code' ||
               kind === 'dsh',
           )
@@ -312,7 +319,11 @@ export async function assembleRuntime(
         if (profile.command !== undefined) profile.command = resolveCommand(profile.command, base);
       } else if (profile.kind === 'pi') {
         profile.cwd = resolveConfigPath(profile.cwd, base);
-      } else if (profile.kind === 'antigravity' || profile.kind === 'gemini') {
+      } else if (
+        profile.kind === 'antigravity' ||
+        profile.kind === 'gemini' ||
+        profile.kind === 'mimo'
+      ) {
         profile.cwd = resolveConfigPath(profile.cwd, base);
         if (profile.command !== undefined) profile.command = resolveCommand(profile.command, base);
       } else if (profile.kind === 'claude-code') {
@@ -373,6 +384,7 @@ export async function assembleRuntime(
         profile.kind === 'dsh' ||
         profile.kind === 'antigravity' ||
         profile.kind === 'gemini' ||
+        profile.kind === 'mimo' ||
         profile.kind === 'claude-code' ||
         profile.kind === 'opencode' ||
         profile.kind === 'openclaw',
@@ -449,7 +461,7 @@ export async function assembleRuntime(
           historyDirectory: join(storage.databasePath, '..', '..', 'native', 'pi'),
         },
       });
-    else if (profile.kind === 'antigravity' || profile.kind === 'gemini')
+    else if (profile.kind === 'antigravity' || profile.kind === 'gemini' || profile.kind === 'mimo')
       profiles.push({
         ...common,
         driver: {
@@ -855,6 +867,32 @@ export async function assembleRuntime(
   let subagentResults: ReturnType<typeof createSubagentResults>;
   const log = createLogger('runtime-host');
   const runtimes = createRuntimeHost({
+    ...(integration?.canUseHostCredentials
+      ? { canUseHostCredentials: integration.canUseHostCredentials }
+      : {}),
+    async isManagedWorkspace(context, cwd) {
+      const main = config.sessions?.main?.cwd;
+      if (cwd !== main && cwd !== config.sessions?.goal?.cwd) {
+        const goalId =
+          dirname(cwd) === goalsRoot
+            ? basename(cwd)
+            : Object.entries(config.sessions?.goals ?? {}).find(
+                ([, session]) => session.cwd === cwd,
+              )?.[0];
+        if (goalId) {
+          const goal = await storage.goals.get(context.scope, goalId);
+          if (goal?.ownerPrincipalId !== context.principalId) return false;
+        } else if (
+          main ||
+          !integration?.workspace ||
+          cwd !== join(await integration.workspace(context), 'main')
+        ) {
+          return false;
+        }
+      }
+      await resolveContainedLocalPath(dirname(cwd), cwd);
+      return true;
+    },
     ...(integration?.harnessInstallations
       ? { harnessInstallations: integration.harnessInstallations }
       : {}),
@@ -1126,6 +1164,7 @@ export async function assembleRuntime(
           profile?.driver.kind === 'pi' ||
           profile?.driver.kind === 'antigravity' ||
           profile?.driver.kind === 'gemini' ||
+          profile?.driver.kind === 'mimo' ||
           profile?.driver.kind === 'claude-code' ||
           profile?.driver.kind === 'dsh'
             ? profile.driver.options.cwd
