@@ -6,6 +6,7 @@ import { ForkIcon, useSidechatFork } from './sidechat-fork.js';
 import { SpeechInput } from './speech-input.js';
 import { selectRuntimeModel } from '@hi-harness/contracts/model';
 import type { MessageKey } from '../../i18n/locale-messages.js';
+import { failureMessages } from '../../i18n/runtime-failures.js';
 import {
   appendDraftText,
   applyPrefill,
@@ -44,7 +45,7 @@ import { projectMonogram, projectTone } from './project-picker.js';
 import { currentRunProgress, runToolLabel } from './run-progress.js';
 import { toolFailure, runToolNotice } from '../diagnostics/tool-diagnostics.js';
 import type { ChatFileSource } from '../../host/native-channels.js';
-import { attachmentImage, ChatImage } from './chat-image.js';
+import { AttachmentDrafts } from './attachment-drafts.js';
 import {
   attachmentMarkdown,
   chooseChatFiles,
@@ -133,7 +134,6 @@ import type {
   ConversationRunStatus,
   ConversationRunSummary,
   MessageContent,
-  RuntimeFailureReason,
 } from '@hi-harness/contracts';
 import { createPortal } from 'react-dom';
 import { ModelPicker, type ExecutionSelectionPatch } from '../models/model-picker.js';
@@ -231,30 +231,6 @@ const antigravityPermissionLabels = {
   },
   full: { ...permissionLabels.full, hint: 'desktop.chat.antigravityFullHint' },
 } as const;
-const failureMessages: Record<RuntimeFailureReason, MessageKey> = {
-  model_quota_exhausted: 'desktop.chat.quota',
-  model_authorization_failed: 'desktop.chat.authorization',
-  model_no_output: 'desktop.chat.noOutput',
-  model_rate_limited: 'desktop.chat.rateLimit',
-  model_tools_require_responses: 'desktop.chat.modelToolsRequireResponses',
-  model_tool_regex_unsupported: 'desktop.chat.modelToolRegexUnsupported',
-  model_tool_schema_invalid: 'desktop.chat.modelToolSchemaInvalid',
-  model_request_rejected: 'desktop.chat.modelRequestRejected',
-  model_context_exceeded: 'desktop.chat.contextLength',
-  model_service_unavailable: 'desktop.chat.modelUnavailable',
-  runtime_preparation_failed: 'desktop.chat.preparationFailed',
-  background_start_expired: 'desktop.chat.deadlineMissed',
-  runtime_session_busy: 'desktop.chat.codexBusy',
-  runtime_rejected: 'desktop.chat.runtimeRejected',
-  runtime_session_validation_unavailable: 'desktop.chat.sessionScopeUnconfirmed',
-  runtime_failed: 'desktop.chat.runtimeFailed',
-  runtime_timeout: 'desktop.chat.runtimeTimeout',
-  runtime_wake_interrupted: 'desktop.chat.incompleteOutcome',
-  runtime_connection_lost: 'desktop.chat.incompleteOutcome',
-  image_input_unavailable: 'desktop.chat.imageInputUnavailable',
-  image_input_limit: 'desktop.chat.imageInputLimit',
-  image_input_unsupported: 'desktop.chat.imageInputUnsupported',
-};
 const deliveryErrors: Record<string, MessageKey> = {
   invalid_request: 'desktop.chat.invalidMessage',
   too_large: 'desktop.chat.messageTooLarge',
@@ -3996,29 +3972,13 @@ export function ChatView({
               void send();
             }}
           >
-            {attachments.length > 0 && (
-              <div className="attachment-drafts">
-                {attachments.map((file) => (
-                  <span className="attachment-draft" key={file.path}>
-                    {file.kind === 'image' ? (
-                      <ChatImage image={attachmentImage(file)} name={file.name} />
-                    ) : (
-                      <span>{file.name}</span>
-                    )}
-                    <button
-                      type="button"
-                      aria-label={t('desktop.chat.remove') + file.name}
-                      onClick={() =>
-                        setAttachments((items) => items.filter((item) => item.path !== file.path))
-                      }
-                    >
-                      ×
-                    </button>
-                  </span>
-                ))}
-              </div>
-            )}
-            {attachmentBusy && <p role="status">{t('desktop.chat.attachingFiles')}</p>}
+            <AttachmentDrafts
+              attachments={attachments}
+              attachmentBusy={attachmentBusy}
+              onRemove={(path) =>
+                setAttachments((items) => items.filter((item) => item.path !== path))
+              }
+            />
             {quote && (
               <QuoteBlock
                 quote={quote.preview}

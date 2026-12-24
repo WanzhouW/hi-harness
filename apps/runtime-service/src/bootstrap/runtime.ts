@@ -9,7 +9,12 @@ import { currentRuntimeName } from './current-runtime.js';
 import { observePreparation } from '@hi-harness/observability';
 import { createSubagentResults } from './conversations/subagent-results.js';
 import { createChatInlineImages } from './conversations/chat-inline-images.js';
-import { artifactItems, previewArtifactFile, resolveProgressMediaForOrigin } from './artifacts.js';
+import {
+  artifactItems,
+  previewArtifactFile,
+  resolveProgressMediaForOrigin,
+  verifyProgressMedia,
+} from './artifacts.js';
 import { createComputerUseAccess } from '@hi-harness/policy';
 import { createRuntimeSecretStore, prepareLocalCodexLogin } from '@hi-harness/credentials';
 import { randomBytes, generateKeyPairSync, createHash, randomUUID } from 'node:crypto';
@@ -59,7 +64,11 @@ import {
 } from '@hi-harness/contracts';
 import { createUnifiedOutput } from './conversations/unified-output.js';
 import { createRuntimeVoiceCalls } from './conversations/voice-calls.js';
-import { createSidechatDispatchToolService } from './conversations/sidechat-dispatch-tools.js';
+import {
+  createSidechatDispatchToolService,
+  createSidechatResultDelivery,
+  sidechatHandoffReminder,
+} from './conversations/sidechat-dispatch-tools.js';
 import { modelSettingsRoutes } from './conversations/inference-model-catalog.js';
 import { bindGoalTools } from './goals/goal-tool-binding.js';
 import { withGoalContext } from './goals/goal-context.js';
@@ -636,6 +645,8 @@ export async function assembleRuntime(
               ? { goalId: conversation.goalId! }
               : { conversationId: conversation.conversationId };
           },
+          verifyProgressMedia: (request, meta) =>
+            verifyProgressMedia(request, meta, bundle.conversations),
           resolveProgressMedia: (request, origin, callId, mediaInput) =>
             resolveProgressMediaForOrigin(request, origin, callId, mediaInput, {
               conversations: bundle.conversations,
@@ -761,28 +772,13 @@ export async function assembleRuntime(
   });
   const sidechatDispatchTools = createSidechatDispatchToolService({
     historySources: (ctx) => bundle.chat.historySources(ctx),
-    createDraft: (ctx, profileId, clientConversationId) =>
-      bundle.chat.createHistoryDraft(ctx, profileId, clientConversationId),
+    createDraft: (...args) => bundle.chat.createHistoryDraft(...args),
+    mainConversation: (ctx) => bundle.chat.mainConversation(ctx),
     rename: (ctx, conversationId, name) =>
       bundle.chat.manageSidechats(ctx, { action: 'rename', conversationId, name }),
-    mainPermission: async (ctx) => (await bundle.conversations.main(ctx)).runtimePermission,
-    setPermission: (ctx, conversationId, profileId, permission) =>
-      bundle.chat.selectRuntime(ctx, conversationId, { profileId, permission }),
-    getSnapshot: (ctx, conversationId) => bundle.chat.get(ctx, conversationId),
-    notifyMainOnComplete: async (ctx, done) => {
-      const main = await bundle.conversations.main(ctx);
-      const summary = done.replyText
-        ? `旁聊「${done.title}」（${done.harness}，ID: ${done.sidechatId}）已执行完成（状态：${done.status}）。请基于以下结果直接向用户清晰汇报（包含「${done.title}」以便展示下钻索引，如有图片或文件路径请一并附给用户）：\n\n${done.replyText}`
-        : `旁聊「${done.title}」（${done.harness}，ID: ${done.sidechatId}）已结束（状态：${done.status}），请简要向用户同步结果并附上「${done.title}」以便下钻查看。`;
-      await bundle.conversations.deliver(ctx, {
-        conversationId: main.conversationId,
-        clientMessageId: `sidechat-done-${done.sidechatId}-${Date.now()}`,
-        text: summary,
-        displayText: '',
-        wake: 'now',
-      });
-    },
-    append: (ctx, input) => bundle.chat.append(ctx, input, 'receipt'),
+    ...createSidechatResultDelivery({
+      conversations: () => bundle.conversations,
+    }),
     sidechats: (ctx, page) => bundle.chat.sidechats(ctx, page),
   });
   const combined = combineToolServices(() => [
@@ -1126,6 +1122,16 @@ export async function assembleRuntime(
             if (nativeSidechat)
               pack.nativeInstruction = (pack.nativeInstruction ?? input.trigger.text) + reminder;
             else pack.continuation = (pack.continuation ?? input.trigger.text) + reminder;
+          }
+          // The opening turn is the dispatched work itself, so it has no result to describe yet.
+          if (nativeSidechat && input.trigger.seq > 1) {
+            const handoff = await bundle.conversations.sidechatHandoff(
+              request,
+              input.conversation.conversationId,
+            );
+            if (handoff)
+              pack.nativeInstruction =
+                (pack.nativeInstruction ?? input.trigger.text) + sidechatHandoffReminder(handoff);
           }
         }
         runtime.systemPrompt = [runtime.systemPrompt, device.fields].filter(Boolean).join('\n\n');
