@@ -770,6 +770,7 @@ export abstract class AcpSessionDriver implements DriverPort {
     permission: true,
   };
 
+  protected readonly requireTurnOutput: boolean = false;
   protected readonly sessions = new Map<string, AcpManagedSession>();
   protected readonly starting = new Set<Promise<unknown>>();
   protected cachedModels?: HarnessModel[];
@@ -1343,6 +1344,7 @@ export abstract class AcpSessionDriver implements DriverPort {
     let idleTimer: ReturnType<typeof setTimeout> | undefined;
     let cancelTimer: ReturnType<typeof setTimeout> | undefined;
     let text = '';
+    let toolCompleted = false;
     const activeNativeTools = new Map<string, { name: string }>();
 
     const run: NonNullable<AcpManagedSession['run']> = {
@@ -1383,7 +1385,15 @@ export abstract class AcpSessionDriver implements DriverPort {
       },
     };
     session.run = run;
-    session.bridge?.activate(callTool);
+    session.bridge?.activate(
+      this.requireTurnOutput
+        ? async (...args) => {
+            const result = await callTool(...args);
+            toolCompleted = true;
+            return result;
+          }
+        : callTool,
+    );
 
     const onAbort = () => run.requestAbort();
     signal?.addEventListener('abort', onAbort, { once: true });
@@ -1442,6 +1452,7 @@ export abstract class AcpSessionDriver implements DriverPort {
               ...optional('input', traceText(update.rawInput ?? update.args)),
             });
           }
+          if (status === 'completed') toolCompleted = true;
           activeNativeTools.delete(callId);
           execution?.emit({
             type: 'tool.completed',
@@ -1621,6 +1632,15 @@ export abstract class AcpSessionDriver implements DriverPort {
         return { nativeId: run.id, status: 'cancelled', text };
       }
       if (stopReason === undefined || stopReason === 'end_turn') {
+        if (this.requireTurnOutput && !toolCompleted && !text.trim()) {
+          return {
+            nativeId: run.id,
+            status: 'failed',
+            text: '',
+            failureReason: 'model_no_output',
+            failureDetails: `${this.label} returned no message or completed tool call. Check provider settings and sign-in on the Runtime host.`,
+          };
+        }
         return { nativeId: run.id, status: 'completed', text };
       }
       if (stopReason === 'refusal') {

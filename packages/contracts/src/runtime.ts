@@ -218,6 +218,7 @@ export interface RuntimeRunHandle {
 export type RuntimeFailureReason =
   | 'model_quota_exhausted'
   | 'model_authorization_failed'
+  | 'model_no_output'
   | 'model_rate_limited'
   | 'model_tools_require_responses'
   | 'model_tool_regex_unsupported'

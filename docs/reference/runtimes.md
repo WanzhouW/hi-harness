@@ -32,6 +32,8 @@ In a build with the `mimo` driver, open **Settings → Runtime**. The Runtime ho
 
 Choose a model in a side chat to change that chat independently. MiMo keeps its native agent mode. In Ask mode, review tool requests before approving. Stop cancels the turn. After a disconnect, inspect any effects before retrying an uncertain request. The driver reloads saved sessions without resending the old prompt.
 
+If MiMo returns no reply and completes no tool calls, the chat reports a failed turn. This alone does not identify the cause. Check the provider settings and sign-in on the Runtime host. If needed, run `mimo auth login` there.
+
 ## Antigravity and Gemini CLI credentials
 
 **Development builds** from `main` add the Gemini CLI driver (`packages/harness-driver-gemini`) and support separate saved keys for Antigravity and Gemini CLI. In v1.2.0, Antigravity uses the existing CLI sign-in.

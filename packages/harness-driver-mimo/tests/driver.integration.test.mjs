@@ -99,6 +99,15 @@ test('MiMo distinguishes native approval from host authorization and stops a str
     assert.equal((await run.result).text, expected);
     assert.equal(count, decision === 'allow' ? 1 : 0);
   }
+  assert.equal(
+    (await h.run(s.id, 'tool-only', { authorizeTool: async () => 'allow' })).status,
+    'completed',
+  );
+  assert.equal(
+    (await h.run(s.id, 'tool-only', { authorizeTool: async () => 'deny' })).failureReason,
+    'model_no_output',
+  );
+  assert.equal(count, 2);
   const run = h.startRun(s.id, 'wait');
   for await (const e of run.events()) if (e.type === 'text.delta') await h.interrupt(run.id);
   assert.equal((await run.result).status, 'cancelled');
@@ -127,4 +136,28 @@ test('MiMo reloads a receipt after disconnection without replaying a prompt or a
   const methods = (await readFile(env.MOCK_MIMO_LOG, 'utf8')).trim().split('\n');
   assert.equal(methods.filter((m) => m === 'session/prompt').length, 3);
   assert.ok(methods.includes('session/load'));
+});
+
+test('MiMo distinguishes silent turns from tool results, cancellation and explicit authorization errors without replay', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'mimo-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const log = join(dir, 'requests');
+  const h = setup(t, { MOCK_MIMO_LOG: log });
+  const s = await h.createConversation();
+  assert.equal((await h.run(s.id, 'native-only')).status, 'completed');
+  for (const input of ['MIMO_EMPTY', 'MIMO_EMPTY_SPACE', 'MIMO_EMPTY_THOUGHT', 'failed-only']) {
+    const result = await h.run(s.id, input);
+    assert.equal(result.status, 'failed');
+    assert.equal(result.failureReason, 'model_no_output');
+    assert.equal(result.text.trim(), '');
+  }
+  assert.equal((await h.run(s.id, 'cancel-empty')).status, 'cancelled');
+  const auth = await h.run(s.id, 'MIMO_401');
+  assert.equal(auth.status, 'failed');
+  assert.equal(auth.failureReason, 'model_authorization_failed');
+  assert.match(auth.failureDetails, /mimo auth login/);
+  assert.doesNotMatch(JSON.stringify(auth), /private-provider-error/);
+  assert.equal((await h.run(s.id, 'again')).status, 'completed');
+  const methods = (await readFile(log, 'utf8')).trim().split('\n');
+  assert.equal(methods.filter((method) => method === 'session/prompt').length, 8);
 });

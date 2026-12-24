@@ -78,7 +78,7 @@ async function startClient(
   };
 }
 
-test('MiMo Main keeps the configured model for the attachment and switches for the follow-up', async (t) => {
+async function startMiMoMain(t) {
   const root = await mkdtemp(join(tmpdir(), 'hh-mimo-main-'));
   const client = await startClient(
     t,
@@ -101,6 +101,11 @@ test('MiMo Main keeps the configured model for the attachment and switches for t
   await mkdir(dir, { recursive: true });
   const path = join(dir, 'notes.md');
   await writeFile(path, 'Sample');
+  return { client, conversationId, path };
+}
+
+test('MiMo Main keeps the configured model for the attachment and switches for the follow-up', async (t) => {
+  const { client, conversationId, path } = await startMiMoMain(t);
   const reply = async (text, key, n) => {
     await client.send(conversationId, text, key);
     return t.waitFor(
@@ -125,6 +130,35 @@ test('MiMo Main keeps the configured model for the attachment and switches for t
   const next = await reply('Follow up', 'mimo-main-two', 2);
   assert.equal(next.sessionId, first.sessionId);
   assert.equal(next.model, 'native/other');
+});
+
+test('MiMo Main reports silent and unauthorized turns and recovers on a new message', async (t) => {
+  const { client, conversationId, path } = await startMiMoMain(t);
+  for (const [key, text, reason] of [
+    [
+      'file',
+      'MIMO_EMPTY\n\n' + attachmentMarkdown({ path, name: 'notes.md', kind: 'file' }),
+      'model_no_output',
+    ],
+    ['text', 'MIMO_EMPTY', 'model_no_output'],
+    ['auth', 'MIMO_401', 'model_authorization_failed'],
+    ['next', 'MIMO_RECOVER', undefined],
+  ]) {
+    const previous = (await client.get(conversationId)).runId;
+    await client.send(conversationId, text, 'mimo-turn-' + key);
+    await t.waitFor(
+      async () => {
+        const snap = await client.get(conversationId);
+        assert.ok(snap.runId && snap.runId !== previous);
+        assert.equal(snap.kind, 'mimo');
+        assert.equal(snap.status, reason ? 'failed' : 'succeeded');
+        assert.equal(snap.failureReason, reason);
+        assert.equal(snap.messages.filter((m) => m.role === 'assistant').length, reason ? 0 : 1);
+        assert.doesNotMatch(JSON.stringify(snap), /private-provider-error/);
+      },
+      { timeout: 10000, interval: 100 },
+    );
+  }
 });
 
 test('MiMo as the only profile publishes Goal progress and completes the Goal through MCP', async (t) => {

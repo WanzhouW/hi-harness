@@ -32,6 +32,8 @@ hi harness 1.2.0 支持七种 Harness。完成配置后，任选一种就能开�
 
 在旁聊中选择模型只影响该旁聊。MiMo 保留原生智能体模式。使用询问权限时，请核对工具请求再批准。停止回复会取消本轮。断线后，先核对操作是否生效再决定是否重试。驱动会重新加载已保存的会话，不会重发上一次提示。
 
+如果 MiMo 没有返回内容，也没有成功完成工具调用，聊天会显示本轮失败。仅凭空回复无法判断原因。请在运行 Runtime 的电脑上检查服务商配置和登录状态，必要时执行 `mimo auth login`。
+
 ## Antigravity 和 Gemini CLI 凭证
 
 **开发版**（`main` 分支）新增 Gemini CLI 驱动（`packages/harness-driver-gemini`），并支持为 Antigravity 和 Gemini CLI 单独保存密钥。v1.2.0 中的 Antigravity 沿用 CLI 登录。

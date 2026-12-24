@@ -234,6 +234,7 @@ const antigravityPermissionLabels = {
 const failureMessages: Record<RuntimeFailureReason, MessageKey> = {
   model_quota_exhausted: 'desktop.chat.quota',
   model_authorization_failed: 'desktop.chat.authorization',
+  model_no_output: 'desktop.chat.noOutput',
   model_rate_limited: 'desktop.chat.rateLimit',
   model_tools_require_responses: 'desktop.chat.modelToolsRequireResponses',
   model_tool_regex_unsupported: 'desktop.chat.modelToolRegexUnsupported',
@@ -3835,6 +3836,11 @@ export function ChatView({
                     ? t('desktop.chat.runFailedHint')
                     : t('desktop.chat.incompleteOutcome')}
               </strong>
+              {chat.kind === 'mimo' &&
+                (chat.failureReason === 'model_no_output' ||
+                  chat.failureReason === 'model_authorization_failed') && (
+                  <span>{t('desktop.chat.mimoSignInHint')}</span>
+                )}
               {!hasCurrentFeed && toolNotice && <span>{toolNotice}</span>}
               {!hasCurrentFeed && chat.runId && (
                 <button className="pill" onClick={() => openRun(chat.runId!)}>

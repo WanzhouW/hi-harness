@@ -79,6 +79,56 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
       const input = params.prompt.at(-1).text;
       if (input === 'auth') return fail(-32000, 'private-provider-error');
       if (input === 'disconnect') process.exit(1);
+      const prompt = params.prompt.map((part) => part.text).join('\n');
+      const scenario = prompt.match(/MIMO_(?:EMPTY|401|RECOVER)/g)?.at(-1);
+      const update = (update) => send({ method: 'session/update', params: { sessionId, update } });
+      if (scenario === 'MIMO_EMPTY') {
+        if (input === 'MIMO_EMPTY_SPACE') stream('   ');
+        if (input === 'MIMO_EMPTY_THOUGHT')
+          update({
+            sessionUpdate: 'agent_thought_chunk',
+            content: { type: 'text', text: 'Thinking' },
+          });
+        update({
+          sessionUpdate: 'usage_update',
+          used: 0,
+          size: 128000,
+          cost: { amount: 0, currency: 'USD' },
+        });
+        return reply({
+          stopReason: 'end_turn',
+          usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+          _meta: {},
+        });
+      }
+      if (scenario === 'MIMO_401')
+        return send({
+          id,
+          error: {
+            code: -32603,
+            message: 'APIError',
+            data: { statusCode: 401, message: 'private-provider-error' },
+          },
+        });
+      if (input === 'cancel-empty') return reply({ stopReason: 'cancelled' });
+      if (input === 'native-only' || input === 'failed-only') {
+        update({
+          sessionUpdate: 'tool_call',
+          toolCallId: 'one',
+          title: 'read',
+          status: 'in_progress',
+        });
+        update({
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'one',
+          status: input === 'native-only' ? 'completed' : 'failed',
+        });
+        return reply({ stopReason: 'end_turn' });
+      }
+      if (input === 'tool-only') {
+        await invoke('increment', {});
+        return reply({ stopReason: 'end_turn' });
+      }
       if (input === 'wait') {
         pending = id;
         return stream('partial');
@@ -102,10 +152,7 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
         const result = await invoke('increment', {});
         return finish(id, result.isError ? 'denied' : 'executed');
       }
-      const goal = params.prompt
-        .map((part) => part.text)
-        .join('\n')
-        .match(/MIMO_GOAL (\{[^\n]+?\})/);
+      const goal = prompt.match(/MIMO_GOAL (\{[^\n]+?\})/);
       if (goal) {
         const { goalId, revision } = JSON.parse(goal[1]);
         const progress = await invoke('goals_publish_progress', {

@@ -2,6 +2,7 @@ import { isAbsolute } from 'node:path';
 import {
   AcpRpcError,
   AcpSessionDriver,
+  asAcpRecord,
   type AcpInitializeResult,
   type AcpStartOptions,
 } from '@hi-harness/harness-adapter/driver-acp';
@@ -9,6 +10,9 @@ import type { Snapshot } from '@hi-harness/harness-adapter/driver';
 import type { HarnessConfiguration } from '@hi-harness/harness-driver-mimo/contract';
 
 export class MiMoDriver extends AcpSessionDriver {
+  // MiMo 0.1.15 can finish with just usage and end_turn even on a provider error.
+  protected override readonly requireTurnOutput = true;
+
   constructor(private readonly config: HarnessConfiguration) {
     const args = [...(config.commandArgs ?? [])];
     if (args.some((arg) => arg === '--cwd' || arg.startsWith('--cwd=')))
@@ -58,7 +62,9 @@ export class MiMoDriver extends AcpSessionDriver {
   protected override mapFailureReason(error: unknown) {
     if (
       error instanceof AcpRpcError &&
-      (error.code === -32000 || /authentication required|provider auth/i.test(error.message))
+      (error.code === -32000 ||
+        asAcpRecord(error.data)?.statusCode === 401 ||
+        /authentication required|provider auth/i.test(error.message))
     )
       return 'model_authorization_failed' as const;
     return super.mapFailureReason(error);
