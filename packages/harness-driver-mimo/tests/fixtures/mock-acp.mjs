@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 
 if (process.argv.at(-1) !== 'acp' || process.argv.includes('--acp')) process.exit(1);
@@ -23,10 +23,14 @@ async function invoke(name, args) {
   });
   return (await response.json()).result;
 }
-let model = 'native/default';
-const models = ['native/other', 'native/default'].map((modelId) => ({ modelId, name: modelId }));
+const catalog = process.env.MOCK_MIMO_CATALOG;
+let model = catalog ? readFileSync(catalog, 'utf8') : 'native/default';
+const models = ['native/other', model].map((modelId) => ({ modelId, name: modelId }));
 const log = (method) => {
-  if (process.env.MOCK_MIMO_LOG) appendFileSync(process.env.MOCK_MIMO_LOG, method + '\n');
+  const file = process.argv.includes('--trace')
+    ? process.argv[process.argv.indexOf('--trace') + 1]
+    : process.env.MOCK_MIMO_LOG;
+  if (file) appendFileSync(file, method + '\n');
 };
 function stream(text) {
   send({
@@ -48,13 +52,14 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
   if (method) log(method);
   switch (method) {
     case 'initialize':
+      if (process.argv.includes('--empty-handshake')) return reply(null);
       return reply({
-        protocolVersion: 1,
-        agentInfo: { name: 'MiMoCode', version: '0.1.15' },
+        protocolVersion: process.argv.includes('--wrong-protocol') ? 2 : 1,
+        agentInfo: { name: 'OpenCode', version: '0.1.15' },
         agentCapabilities: {
-          loadSession: true,
-          sessionCapabilities: { resume: {} },
-          mcpCapabilities: { http: true },
+          loadSession: !process.argv.includes('--no-recovery'),
+          sessionCapabilities: process.argv.includes('--no-recovery') ? {} : { resume: {} },
+          mcpCapabilities: { http: !process.argv.includes('--no-http') },
           promptCapabilities: { image: true, embeddedContext: true },
         },
       });
@@ -132,6 +137,17 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
       if (input === 'wait') {
         pending = id;
         return stream('partial');
+      }
+      if (input === 'native-allow' || input === 'native-deny') {
+        // Native policy has already made the decision. There is no permission RPC.
+        const allowed = input === 'native-allow';
+        update({
+          sessionUpdate: 'tool_call',
+          toolCallId: 'fetch',
+          title: 'webfetch',
+          status: allowed ? 'completed' : 'failed',
+        });
+        return finish(id, allowed ? 'fetched' : 'blocked');
       }
       if (input === 'native') {
         pending = id;

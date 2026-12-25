@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -47,6 +47,14 @@ test('MiMo keeps the native default, preserves attachments and switches only the
   assert.deepEqual(next.types, ['text']);
 });
 
+test('MiMo requires a compatible ACP handshake even for explicit commands', async (t) => {
+  for (const flag of ['--empty-handshake', '--wrong-protocol', '--no-http', '--no-recovery']) {
+    const harness = setup(t, {}, [flag]);
+    assert.equal((await harness.describe()).availability, 'unavailable');
+    await assert.rejects(harness.listModels(), /requires ACP/);
+  }
+});
+
 test('MiMo refuses a different workspace and never exposes provider errors', async (t) => {
   const h = setup(t);
   await assert.rejects(
@@ -65,7 +73,44 @@ test('MiMo refuses a different workspace and never exposes provider errors', asy
   assert.doesNotMatch(JSON.stringify(result), /private-provider-error/);
 });
 
-test('MiMo distinguishes native approval from host authorization and stops a streaming turn', async (t) => {
+test('MiMo refreshes a nonempty provider catalog on the same driver', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'mimo-catalog-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const catalog = join(dir, 'provider');
+  const log = join(dir, 'requests');
+  const h = setup(t, { MOCK_MIMO_CATALOG: catalog, MOCK_MIMO_LOG: log });
+  await writeFile(catalog, 'old/default');
+  const current = async () => (await h.listModels()).find((m) => m.isDefault).id;
+  assert.deepEqual(await Promise.all([current(), current()]), ['old/default', 'old/default']);
+  await writeFile(catalog, 'new/default');
+  assert.equal(await current(), 'new/default');
+  assert.equal((await readFile(log, 'utf8')).split('session/new').length - 1, 2);
+});
+
+test('MiMo Ask forwards only the requests sent by native policy', async (t) => {
+  const h = setup(t);
+  const session = await h.createConversation({ permission: 'ask' });
+  for (const [input, decision, expected] of [
+    ['native-allow', undefined, 'fetched'],
+    ['native-deny', undefined, 'blocked'],
+    ['native', 'deny', 'reject'],
+    ['native', 'allow', 'once'],
+  ]) {
+    const run = h.startRun(session.id, input);
+    let approvals = 0;
+    for await (const e of run.events()) {
+      if (e.type !== 'approval.requested') continue;
+      assert.equal(e.request.source, 'native');
+      assert.ok(decision);
+      approvals++;
+      await h.respondApproval(run.id, e.request.id, decision);
+    }
+    assert.equal(approvals, decision ? 1 : 0);
+    assert.equal((await run.result).text, expected);
+  }
+});
+
+test('MiMo keeps HH tool authorization separate and stops a streaming turn', async (t) => {
   const h = setup(t);
   let count = 0;
   h.mount({
@@ -82,7 +127,6 @@ test('MiMo distinguishes native approval from host authorization and stops a str
   });
   const s = await h.createConversation({ permission: 'ask' });
   for (const [input, decision, expected] of [
-    ['native', 'deny', 'reject'],
     ['tool', 'deny', 'denied'],
     ['tool', 'allow', 'executed'],
   ]) {

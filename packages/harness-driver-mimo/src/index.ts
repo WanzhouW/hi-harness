@@ -43,8 +43,8 @@ export class MiMoDriver extends AcpSessionDriver {
     return { ...(this.options.env ?? process.env), ...shell, ...sessionEnv };
   }
 
-  protected override launchClient(options: AcpStartOptions) {
-    return super.launchClient({
+  protected override async launchClient(options: AcpStartOptions) {
+    const started = await super.launchClient({
       ...options,
       mapRpcError: (error) => {
         // Provider responses may include private request data. Keep only safe classifications.
@@ -57,6 +57,26 @@ export class MiMoDriver extends AcpSessionDriver {
         );
       },
     });
+    // MiMo 0.1.15 may identify as OpenCode. Check the protocol we actually use.
+    const { protocolVersion, agentCapabilities: caps } = started.info ?? {};
+    if (
+      protocolVersion !== 1 ||
+      caps?.mcpCapabilities?.http !== true ||
+      !(caps.loadSession === true || asAcpRecord(caps.sessionCapabilities?.resume))
+    ) {
+      await started.client.stop();
+      throw new Error('MiMo Code requires ACP v1, HTTP MCP and session recovery');
+    }
+    return started;
+  }
+
+  // Terminal sign-in can change the provider without replacing the executable.
+  // Share concurrent discovery, but never retain a completed catalog.
+  protected override async resolveDiscoveredModels(
+    ...args: Parameters<AcpSessionDriver['resolveDiscoveredModels']>
+  ) {
+    const { models } = await super.resolveDiscoveredModels(...args);
+    return { models, cacheable: false };
   }
 
   protected override mapFailureReason(error: unknown) {

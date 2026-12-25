@@ -3158,6 +3158,8 @@ export const zhCN = {
   'desktop.chat.directory': '目录',
   'desktop.chat.accessScope': '授权范围',
   'desktop.chat.requestApproval': '请求批准',
+  'desktop.chat.mimoAskHint':
+    'MiMo 原生策略可能直接允许联网（如 webfetch）。仅当 MiMo 请求审批时才会询问。hi harness 工具另行审批。',
   'desktop.chat.requestApprovalHint': '编辑外部文件和使用互联网时始终询问',
   'desktop.chat.antigravityAcceptEdits': '自动批准编辑',
   'desktop.chat.antigravityAcceptEditsHint': '自动允许工作区内的文件编辑，其他操作仍按原有规则审批',
@@ -7499,6 +7501,8 @@ export const en = {
   'desktop.chat.directory': 'Directory',
   'desktop.chat.accessScope': 'Access scope',
   'desktop.chat.requestApproval': 'Request approval',
+  'desktop.chat.mimoAskHint':
+    'MiMo can allow network access (such as webfetch) without asking. You see a prompt only when MiMo requests approval. hi harness tools have separate approval rules.',
   'desktop.chat.requestApprovalHint':
     'Always ask before editing external files or using the internet',
   'desktop.chat.antigravityAcceptEdits': 'Accept edits',

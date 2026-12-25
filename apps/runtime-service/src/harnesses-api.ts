@@ -27,6 +27,7 @@ export interface RuntimeProfileConfiguration
     | 'artifactRoot'
     | 'desktopDefaultConnection'
     | 'boundToolOrigin'
+    | 'authorizeAccess'
   > {
   requireConnection?: boolean;
   /** Awaited before connecting to a background-starting local managed harness. */

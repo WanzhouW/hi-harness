@@ -120,7 +120,7 @@ async function startService(
   t,
   root,
   profiles,
-  { manageHarnesses = true, extraAccounts = [], authenticate } = {},
+  { accountId = 'owner', manageHarnesses = true, extraAccounts = [], authenticate } = {},
 ) {
   const runtimeConfigPath = join(root, 'profiles.json');
   await writeFile(runtimeConfigPath, JSON.stringify({ profiles }));
@@ -134,10 +134,7 @@ async function startService(
       runtimeConfigPath,
       storage: { dataRoot: root },
       agent: { config: { workspaceRoot: join(root, 'agents') } },
-      accounts: [
-        { tenantId: 'test', accountId: 'owner', token, manageHarnesses },
-        ...extraAccounts,
-      ],
+      accounts: [{ tenantId: 'test', accountId, token, manageHarnesses }, ...extraAccounts],
     },
   );
   const start = () => startRuntimeService(config, { authenticate });
@@ -159,6 +156,7 @@ async function startService(
   };
   return {
     client: createChatClient({ request }),
+    request,
     get service() {
       return service;
     },
@@ -362,6 +360,48 @@ for (const [mode, options] of [
     }
   });
 }
+
+test('MiMo rejects a claimed guest with the same account ID on warm and restarted hosts', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-mimo-guest-'));
+  const trace = join(root, 'requests');
+  const env = await startService(
+    t,
+    root,
+    [
+      {
+        kind: 'mimo',
+        profileId: 'mimo',
+        cwd: root,
+        command: process.execPath,
+        commandArgs: [mockMiMo, '--trace', trace],
+      },
+    ],
+    { accountId: 'local-user' },
+  );
+  const models = () => env.client.models('mimo');
+  assert.equal((await models()).find((m) => m.isDefault).id, 'native/default');
+  const { transferGuest } = await env.request('/v1/auth/providers');
+  assert.equal(transferGuest, 'local-user');
+  const { token } = await env.request('/v1/auth/register', 'POST', {
+    username: 'claimant@example.com',
+    password: 'Synthetic-test-password-42',
+    transferGuest,
+  });
+  const before = await readFile(trace, 'utf8');
+  assert.match(before, /session\/new/);
+  const attempt = async () => {
+    const response = await fetch(env.service.url + '/v1/runtime-profiles/mimo/models', {
+      headers: { authorization: 'Bearer ' + token },
+    });
+    assert.equal(response.status, 403);
+    assert.equal(await readFile(trace, 'utf8'), before);
+  };
+  await attempt();
+  await env.restart();
+  await attempt();
+  // The device credential now resolves to a different, authorized guest.
+  assert.equal((await models()).find((m) => m.isDefault).id, 'native/default');
+});
 
 test('MiMo alone supports independent side chat models and restores the same session after a Runtime restart', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'hh-mimo-runtime-'));

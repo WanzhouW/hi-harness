@@ -1,7 +1,13 @@
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { ApplicationError, isHhHistory, isRuntimeKind, dataScopeKey } from '@hi-harness/contracts';
+import {
+  type RequestContext,
+  ApplicationError,
+  isHhHistory,
+  isRuntimeKind,
+  dataScopeKey,
+} from '@hi-harness/contracts';
 import {
   createHarness,
   harnessModelProtocols,
@@ -77,7 +83,7 @@ function configureRuntimeProfile(
     configured.kind === 'opencode' && configured.options.transport === 'acp'
       ? configured.options
       : undefined;
-  function piSessionDir(context: import('@hi-harness/contracts').RequestContext) {
+  function piSessionDir(context: RequestContext) {
     if (configured.kind !== 'pi' || !configured.historyDirectory)
       throw new Error('pi_history_directory_required');
     const key = JSON.stringify([
@@ -169,11 +175,18 @@ function configureRuntimeProfile(
       entry,
       installations: options.harnessInstallations,
     });
+  // MiMo reads the OS user's credentials. A guest claim can change ownership
+  // without changing the account ID used in the connection key.
+  async function authorizeAccess(context: RequestContext) {
+    if (!(await options.canUseHostCredentials?.(context)))
+      throw new ApplicationError('forbidden', 'runtime_profile_forbidden');
+  }
   const protocols = configured.kind === 'registered' ? [] : harnessModelProtocols(configured.kind);
   const sidechatForks =
     configured.kind === 'registered' ? registeredForks : harnessSidechatForks(configured.kind);
   return {
     ...base,
+    ...(configured.kind === 'mimo' && { authorizeAccess }),
     ...(sidechatForks && { sidechatForks }),
     managedCredentials:
       !!geminiRoot && (configured.kind === 'antigravity' || configured.kind === 'gemini'),
@@ -530,13 +543,8 @@ function configureRuntimeProfile(
               : {}),
           });
         } else if (config.kind === 'claude-code' || config.kind === 'mimo') {
-          // MiMo always reads the provider and credentials of the OS user running the CLI.
-          if (
-            config.kind === 'mimo' &&
-            options.canUseHostCredentials &&
-            !(await options.canUseHostCredentials(trusted))
-          )
-            throw new ApplicationError('forbidden', 'runtime_profile_forbidden');
+          // Direct factories (such as event dispatch) do not go through connectionFor.
+          if (config.kind === 'mimo') await authorizeAccess(trusted);
           const managedWorkspace = options.isManagedWorkspace;
           const { entryIdentity: identity, ...resolved } = await entry(config.kind, config.options);
           entryIdentity = identity;

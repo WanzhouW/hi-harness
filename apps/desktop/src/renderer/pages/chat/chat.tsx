@@ -224,6 +224,10 @@ const permissionLabels = {
     hint: 'desktop.chat.fullAccessHint',
   },
 } as const;
+const mimoPermissionLabels = {
+  ...permissionLabels,
+  ask: { ...permissionLabels.ask, hint: 'desktop.chat.mimoAskHint' },
+} as const;
 const antigravityPermissionLabels = {
   ask: { ...permissionLabels.ask, hint: 'desktop.chat.antigravityAskHint' },
   auto: {
@@ -1008,7 +1012,12 @@ export function ChatView({
     errorText(error) ||
     (showRuntimeErrorInChat && runtimeFailure !== missingAssistant ? runtimeError : '');
   const historyKind = chat?.purpose === 'history' ? chat.kind : undefined;
-  const permissions = chat?.kind === 'antigravity' ? antigravityPermissionLabels : permissionLabels;
+  const permissions =
+    chat?.kind === 'antigravity'
+      ? antigravityPermissionLabels
+      : chat?.kind === 'mimo'
+        ? mimoPermissionLabels
+        : permissionLabels;
   const runHistoryList = useRef<HTMLDivElement>(null);
   useEffect(() => {
     setVisibleRunCount(30);

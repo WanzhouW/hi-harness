@@ -503,6 +503,32 @@ test('Antigravity discovery requires an ACP peer handshake', async (t) => {
   );
 });
 
+test('MiMo discovery skips incompatible ACP peers before a compatible OpenCode handshake', async (t) => {
+  const root = await temporary(t);
+  const mock = new URL(
+    '../../packages/harness-driver-mimo/tests/fixtures/mock-acp.mjs',
+    import.meta.url,
+  );
+  const dirs = [];
+  for (const flag of ['--wrong-protocol', '--no-http', '--no-recovery', '--working']) {
+    const dir = join(root, flag);
+    dirs.push(dir);
+    await mkdir(dir);
+    const binary = join(dir, cliName('mimo'));
+    const cli = await cliFixture(
+      `process.argv.splice(-1, 0, '${flag}'); import(${JSON.stringify(mock.href)})`,
+    );
+    await writeFile(binary, cli, { mode: 0o700 });
+  }
+  usePath(t, ...dirs);
+  const manager = createHarnessInstallations(root, root);
+  assert.deepEqual(await manager.discover('mimo', true), {
+    command: join(dirs.at(-1), cliName('mimo')),
+    args: [],
+    version: '0.1.15',
+  });
+});
+
 test('MiMo installs and discovers the same CPU and libc variant', async () => {
   for (const [platform, arch, avx2, musl, expected] of [
     ['linux', 'x64', true, false, 'linux-x64'],
