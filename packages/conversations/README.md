@@ -40,7 +40,7 @@ After a restart, an unfinished user turn first checks the original run. If the r
 
 统一交付的追加异常经 `onError` 提供失败阶段、交付回执、会话/Run/消息标识及请求追踪标识，原始错误保留为 `cause`，不附带消息正文。诊断增强不改变交付策略：执行控制抛错仍记为 unknown，不自动重发；该回执不等同于确认已经发送，实际是否调用执行器以底层错误说明为准。
 
-准备超时保留 `Conversation preparation timed out` 原因，通过 Error cause 提供超时瞬间的步骤、总预算/总耗时/步骤耗时、会话/Turn/消息/已关联 Run 标识、已解析的运行配置及请求追踪标识。预算覆盖整个准备过程，不能将总耗时都归因于当前步骤；该错误发生在本次执行提交或核对前，不据此推断模型响应超时。诊断不包含消息正文，也不改变原有超时、取消和迟到结果处理。
+准备超时保留 `Conversation preparation timed out` 原因，通过 Error cause 提供超时瞬间的步骤、总预算/总耗时/步骤耗时、会话/Turn/消息/已关联 Run 标识、已解析的运行配置及请求追踪标识。预算覆盖整个准备过程，不能将总耗时都归因于当前步骤；该错误发生在本次执行提交或核对前，不据此推断模型响应超时。诊断不包含消息正文。旁聊用户输入在未冻结请求、未创建 Run 时遇到准备超时，原轮次保持 queued 并记录 sidechat_preparation_retry。下一次调度重新鉴权和编译，首次尝试的迟到结果不提交。重试期间不再按相同期限启动新尝试，取消会结束轮次，暂停调度或关闭服务会保留待处理轮次。已结束的历史输入、交付结果未知的请求均不自动重放。
 
 可信宿主通过 `deliver` 的 `sidechatDispatch` 在入队时记下派发轮次。轮询只取该轮自己的回复，之后的追问不会替换原结果。`sidechatResult` 在主聊保存消息的同一事务中记录接收状态，clientMessageId 固定为 `sidechatResultRef(turnId)`。只有写入主聊的输出在 `evidenceRefs` 中明确引用了该轮，才标记已汇报。`sidechatHandoff` 与旁聊列表读取同一条记录，只表示主聊已接收或已写入汇报，不表示桌面送达或用户已读。升级前派发的旁聊没有该记录，不再按标题推断。
 

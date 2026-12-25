@@ -188,6 +188,9 @@
       "path": "./packages/harness-driver-mimo"
     },
     {
+      "path": "./packages/harness-driver-qwen-code"
+    },
+    {
       "path": "./plugins/channels/windows-notifications"
     },
     {

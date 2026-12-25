@@ -12,11 +12,17 @@
 
 ## 管理 Runtime 主机上的 Gemini API Key
 
-以下密钥管理接口适用于从 `main` 分支构建的开发版。v1.2.0 的 Antigravity 沿用 CLI 登录，尚未包含 Gemini CLI。
+v1.3.0 支持通过以下接口分别管理 Antigravity 和 Gemini CLI 的 Gemini API 密钥。两者也可以沿用各自的 CLI 登录。
 
 对 `antigravity` 和 `gemini`，客户端 SDK 通过 `GET /v1/harness-installations/{kind}/setup` 读取设置，通过 `POST /v1/harness-installations/{kind}/configure` 保存或清除密钥。两项操作都需要主机管理权限。桌面端管理本机 Runtime 时，代理会先验证登录账号，再使用设备凭证。OpenCode 和 OpenClaw 的 `/connect` 请求继续使用账号凭证。
 
 当 `savedCredentialUnreadable` 为 `true` 时，CLI 仍可沿用原有登录方式。替换密钥前，需要管理员通过 `{ "clear": true }` 重置已保存的密钥。
+
+## 核对旁聊超时的输入
+
+旁聊用户消息在提交执行前准备超时，Runtime 会让原轮次留在队首，重新校验权限并自动重试一次。重试较慢时，系统会等待完成，用户可停止，服务重启后可继续处理。例如，后发的“继续”会排在原问题之后。快照返回 `retryingPreparationTurnId` 时，界面应显示进度，无需重发原问题。点击停止时调用 `cancelTurn(conversationId, retryingPreparationTurnId)`，只取消这一轮。
+
+旧版本可能在准备超时后结束轮次。这些失败消息会带有 `preparationTimedOut: true`，仍需执行时请手动重发。两种标记都不能作为交付结果不确定时重放请求的依据。
 
 ## 发送聊天图片
 

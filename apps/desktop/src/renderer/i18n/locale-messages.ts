@@ -612,11 +612,6 @@ export const zhCN = {
   'settings.output.scheduleGroup': '发送时间',
   'settings.output.remindersGroup': '主动提醒',
   'settings.models.conversationGroup': '对话',
-  'settings.models.sidechatTitle': '旁聊标题模型',
-  'settings.models.sidechatTitleHint': '用于生成新旁聊的标题。可选用轻量模型。',
-  'settings.models.firstTurnModel': '使用首轮对话的模型',
-  'settings.models.sidechatTitleLoadFailed': '旁聊标题模型设置加载失败。',
-  'settings.models.sidechatTitleSaveFailed': '未能确认旁聊标题模型是否已保存。',
   'settings.models.conversationHelp': '用于日常对话与任务执行。',
   'settings.models.manage': '管理',
   'settings.models.eventGroup': '事件处理',
@@ -1001,7 +996,7 @@ export const zhCN = {
   'settings.memory.edit': '编辑',
   'settings.memory.close': '关闭',
   'settings.memory.saveFailed': '保存失败，请重试。',
-  'settings.memory.saveConflict': '画像已更新。加载最新版本后可以继续编辑，草稿会保留。',
+  'settings.memory.saveConflict': '画像已在别处更新。加载最新版本后可继续编辑，草稿会保留。',
   'settings.memory.reloadFailed': '无法加载最新版本。草稿已保留，请重试。',
   'settings.memory.reloadLatest': '加载最新版本',
   'settings.memory.saveDraft': '用草稿覆盖并保存',
@@ -1434,6 +1429,10 @@ export const zhCN = {
     '使用服务主机上的 Antigravity CLI（agy），可用已有登录或 Gemini API Key。',
   'settings.harnessSettings.usesYourConfiguredGemini':
     '使用本机已安装的 Gemini CLI（gemini）及其账号或 API Key 模型。',
+  'settings.harnessSettings.usesYourConfiguredQwenCode':
+    '使用本机已安装的 Qwen Code（qwen）及其账号、服务商配置和模型。',
+  'settings.harnessSettings.qwenCodeSignIn':
+    '如需登录，请在服务主机终端运行下面的命令，然后输入 /auth 完成配置，再点击「重新检测」。',
   'settings.harnessSettings.cliInstalled': '{runtime} CLI 已安装。',
   'settings.harnessSettings.antigravitySignIn':
     '可沿用已有登录。如需登录，在服务主机运行 agy acp --login，然后重新检查。',
@@ -3187,6 +3186,8 @@ export const zhCN = {
   'desktop.chat.rateLimit': '模型请求受到限流，请稍后重试或换一个模型',
   'desktop.chat.contextLength': '会话内容超出模型容量，请缩短输入或换一个模型',
   'desktop.chat.modelUnavailable': '模型服务暂时不可用，请稍后重试或换一个模型',
+  'desktop.chat.retryingPreparation': '准备超时，正在自动重试，请勿重复发送',
+  'desktop.chat.preparationTimedOut': '准备超时，这条消息未执行。请重新发送原文。',
   'desktop.chat.preparationFailed': '执行准备失败，请检查执行器和模型配置',
   'desktop.chat.deadlineMissed': '后台任务已错过启动时间，本次已跳过',
   'desktop.chat.codexBusy': '原会话仍被 Codex 占用，消息未发送。请释放原会话后重新发送。',
@@ -3301,6 +3302,7 @@ export const zhCN = {
   'desktop.chat.inputTooLong': '消息和引用超过输入长度，请减少正文或引用数量。',
   'desktop.chat.appending': '正在追加…',
   'desktop.chat.sending': '正在发送…',
+  'desktop.chat.notSent': '消息未发送，请检查输入内容后重试。',
   'desktop.chat.deliveryUnconfirmed': '发送消息时出错',
   'desktop.chat.pluginCommandError': '执行插件操作时出错',
   'desktop.chat.approvalUnconfirmed': '提交授权决定时出错',
@@ -3372,10 +3374,9 @@ export const zhCN = {
   'desktop.chat.partnerName': '名称',
   'desktop.chat.editPartnerName': '编辑名称',
   'desktop.chat.partnerAppearance': '形象',
-  'desktop.chat.editManualProfile': '手工画像',
-  'desktop.chat.manualProfileHint': '补充你希望助手记住的背景、习惯或偏好…',
+  'desktop.chat.profileMemoryHint': '这里的修改只更新个人画像。原始记忆仍保留，可在记忆库中管理。',
+  'desktop.chat.profileMarkdownHint': '用 Markdown 写下你的背景、习惯或偏好…',
   'desktop.chat.editArchiveDocument': '编辑「{title}」',
-  'desktop.chat.archiveLearnedPreferences': '从记忆中整理的偏好',
   'desktop.chat.changeAppearance': '更换形象',
   'settings.petPreview.replay': '重播动作',
   'desktop.chat.discussArchiveSection': '聊聊这段内容',
@@ -3592,6 +3593,7 @@ export const zhCN = {
   'settings.runtime.mimo': '沿用小米 MiMo Code 的服务商和模型设置。仅在可信目录中运行。',
   'settings.harnessSettings.mimoSignIn':
     '如需登录，请在运行 Runtime 的电脑上打开终端并执行以下命令。检测到 CLI 不代表登录成功。',
+  'settings.runtime.qwen-code': '沿用 Qwen Code 的配置，并在终端完成登录或 /auth。',
   'settings.runtime.opencode': '连接服务主机上的 OpenCode，沿用已有凭据。',
   'settings.runtime.antigravity': '安装后使用 Google 账号登录。',
   'settings.runtime.dsh': '沿用已有的模型配置，或添加 API Key。',
@@ -3604,8 +3606,6 @@ export const zhCN = {
   'settings.harnessSettings.switchingRuntime': '切换中…',
   'desktop.chat.runtimeAppliesNext': '切换对后续对话生效，进行中的任务继续使用原 Runtime。',
   'desktop.chat.modelSettings': '模型设置',
-  'desktop.chat.modelAppliesNext':
-    '用于主聊及所有仍跟随默认设置的目标。正在执行的任务从下一轮生效。',
   'desktop.chat.goalModelAppliesNext': '仅对当前目标会话生效，正在执行的任务从下一轮生效。',
   'desktop.chat.viewNamedGoal': '查看目标：{title}',
   'desktop.chat.openRuntimeSettings': '打开执行器设置',
@@ -4705,12 +4705,6 @@ export const en = {
   'settings.output.scheduleGroup': 'Delivery schedule',
   'settings.output.remindersGroup': 'Proactive reminders',
   'settings.models.conversationGroup': 'Conversation',
-  'settings.models.sidechatTitle': 'Side chat title model',
-  'settings.models.sidechatTitleHint': 'Choose a lightweight model to name new side chats.',
-  'settings.models.firstTurnModel': 'Use the first-turn model',
-  'settings.models.sidechatTitleLoadFailed': 'Could not load the side chat title setting.',
-  'settings.models.sidechatTitleSaveFailed':
-    'Could not confirm the side chat title model was saved.',
   'settings.models.conversationHelp': 'Used for conversations and tasks.',
   'settings.models.manage': 'Manage',
   'settings.models.eventGroup': 'Event handling',
@@ -5132,7 +5126,7 @@ export const en = {
   'settings.memory.close': 'Close',
   'settings.memory.saveFailed': 'Could not save. Try again.',
   'settings.memory.saveConflict':
-    'The profile changed. Load the latest version to continue. Your draft will be kept.',
+    'Your profile changed elsewhere. Load the latest version to continue editing without losing your draft.',
   'settings.memory.reloadFailed':
     'Could not load the latest version. Your draft is kept. Try again.',
   'settings.memory.reloadLatest': 'Load latest version',
@@ -5612,6 +5606,10 @@ export const en = {
     'Uses Antigravity CLI (agy) on the Runtime host with your existing sign-in or a Gemini API key.',
   'settings.harnessSettings.usesYourConfiguredGemini':
     'Uses your installed Gemini CLI (gemini) and account or API key models.',
+  'settings.harnessSettings.usesYourConfiguredQwenCode':
+    'Uses your installed Qwen Code CLI (qwen), account or provider configuration, and models.',
+  'settings.harnessSettings.qwenCodeSignIn':
+    'To sign in, run the command below on the service host, then enter /auth, and select Check again.',
   'settings.harnessSettings.cliInstalled': '{runtime} CLI is installed.',
   'settings.harnessSettings.antigravitySignIn':
     'Use your existing sign-in or run agy acp --login on the Runtime host, then click Check again.',
@@ -7540,6 +7538,10 @@ export const en = {
     'The conversation exceeds the model’s context limit. Shorten the input or switch models.',
   'desktop.chat.modelUnavailable':
     'The model is temporarily unavailable. Try again later or choose another model.',
+  'desktop.chat.retryingPreparation':
+    'Preparation timed out. Retrying automatically. No need to resend.',
+  'desktop.chat.preparationTimedOut':
+    'Preparation timed out before execution. Please resend the original message.',
   'desktop.chat.preparationFailed':
     'Could not prepare the run. Check the runtime and model configuration.',
   'desktop.chat.deadlineMissed': 'The background task missed its scheduled start and was skipped.',
@@ -7668,6 +7670,7 @@ export const en = {
     'The message and quotes exceed the input limit. Shorten the message or remove some quotes.',
   'desktop.chat.appending': 'Adding instructions…',
   'desktop.chat.sending': 'Sending…',
+  'desktop.chat.notSent': 'Message not sent. Review your message and try again.',
   'desktop.chat.deliveryUnconfirmed': 'Error sending message',
   'desktop.chat.pluginCommandError': 'Error running plugin command',
   'desktop.chat.approvalUnconfirmed': 'Error submitting your decision',
@@ -7739,10 +7742,11 @@ export const en = {
   'desktop.chat.partnerName': 'Name',
   'desktop.chat.editPartnerName': 'Edit name',
   'desktop.chat.partnerAppearance': 'Appearance',
-  'desktop.chat.editManualProfile': 'Manual profile',
-  'desktop.chat.manualProfileHint': 'Add background, habits or preferences to remember…',
+  'desktop.chat.profileMemoryHint':
+    'Edits only update your profile. Manage your original memories in the Memory library.',
+  'desktop.chat.profileMarkdownHint':
+    'Describe your background, habits or preferences in Markdown…',
   'desktop.chat.editArchiveDocument': 'Edit {title}',
-  'desktop.chat.archiveLearnedPreferences': 'Preferences from memory',
   'desktop.chat.changeAppearance': 'Change appearance',
   'settings.petPreview.replay': 'Replay action',
   'desktop.chat.discussArchiveSection': 'Discuss this section',
@@ -7966,6 +7970,8 @@ export const en = {
     'Use your Xiaomi MiMo Code provider and model settings. Run only in trusted directories.',
   'settings.harnessSettings.mimoSignIn':
     'If sign-in is required, run this command in a terminal on the Runtime host. CLI detection does not verify sign-in.',
+  'settings.runtime.qwen-code':
+    'Reuse Qwen Code configuration and complete sign-in or /auth in a terminal.',
   'settings.runtime.opencode':
     'Connect to OpenCode on the service host using your saved credentials.',
   'settings.runtime.antigravity': 'Sign in with your Google account after installing.',
@@ -7980,8 +7986,6 @@ export const en = {
   'desktop.chat.runtimeAppliesNext':
     'Applies to future messages. Active tasks keep their current runtime.',
   'desktop.chat.modelSettings': 'Models',
-  'desktop.chat.modelAppliesNext':
-    'Applies to Main Chat and all goals that still follow the default. Active tasks use the change on their next turn.',
   'desktop.chat.goalModelAppliesNext':
     'Applies only to this goal session. Active tasks use the change on their next turn.',
   'desktop.chat.viewNamedGoal': 'View goal: {title}',

@@ -105,7 +105,8 @@ function needsProfileProbe(kind: RuntimeKind) {
     kind === 'claude-code' ||
     kind === 'gemini' ||
     kind === 'mimo' ||
-    kind === 'antigravity'
+    kind === 'antigravity' ||
+    kind === 'qwen-code'
   );
 }
 
@@ -654,6 +655,7 @@ function AgentSelection({
             'mimo',
             'claude-code',
             'dsh',
+            'qwen-code',
           ]);
         } finally {
           if (current()) setDetectionPending(false);

@@ -14,7 +14,7 @@ import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { devNull, homedir } from 'node:os';
-import { delimiter, dirname, isAbsolute, join } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import {
   hashLocalFile,
   localFileRevision,
@@ -65,12 +65,32 @@ import type { RuntimeLaunchInput } from '../launch/control.js';
 const exec = promisify(execFile);
 const windows = process.platform === 'win32';
 const platform = (windows ? 'windows' : process.platform) + '-' + process.arch;
+const qwenConfigFiles = [
+  'settings.json',
+  'oauth_creds.json',
+  'google_accounts.json',
+  'mcp-oauth-tokens.json',
+  'mcp-oauth-tokens-v2.json',
+  'extension-secrets-v1.json',
+  'subscription_credentials.json',
+] as const;
+function qwenConfigFilePaths(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): string[] {
+  const dir = resolve(env.QWEN_HOME?.trim() || join(homedir(), '.qwen'));
+  return qwenConfigFiles.map((name) => join(dir, name));
+}
 /** Identify both the executable and the installed script behind a Node launcher. */
 export async function acpEntryIdentity(
   entry: { command: string; args: readonly string[]; version: string } | undefined,
+  options: {
+    kind?: InstallKind;
+    env?: Readonly<Record<string, string | undefined>>;
+  } = {},
 ) {
   if (!entry) return null;
   const files = [entry.command, ...entry.args.filter(isAbsolute)];
+  if (options.kind === 'qwen-code') files.push(...qwenConfigFilePaths(options.env));
   const revisions = await Promise.all(files.map(localFileRevision));
   return JSON.stringify([entry.command, entry.args, entry.version, revisions]);
 }
@@ -83,7 +103,8 @@ export const harnessKinds = installableHarnessKinds.filter(
       kind !== 'antigravity' &&
       kind !== 'claude-code' &&
       kind !== 'gemini' &&
-      kind !== 'mimo') ||
+      kind !== 'mimo' &&
+      kind !== 'qwen-code') ||
     selectedHarnesses().includes(kind),
 );
 type ManagedInstallKind = Exclude<InstallKind, 'codex'>;
@@ -93,6 +114,10 @@ export function terminalLoginCommand(entry: Entry) {
   return (windows ? '& ' : '') + command + ' auth login';
 }
 export { terminalLoginCommand as claudeCodeLoginCommand };
+export function qwenCodeSignInCommand(entry: Entry) {
+  const command = [entry.command, ...entry.args].map(shellArgument).join(' ');
+  return (windows ? '& ' : '') + command;
+}
 
 const direct = (command: string): Entry => ({ command, args: [] });
 const executableNames = (kind: InstallKind): readonly string[] =>
@@ -102,7 +127,9 @@ const executableNames = (kind: InstallKind): readonly string[] =>
       ? ['claude']
       : kind === 'opencode'
         ? ['opencode', 'opencode2']
-        : [kind];
+        : kind === 'qwen-code'
+          ? ['qwen']
+          : [kind];
 const versions: Record<ManagedInstallKind, string> = {
   dsh: '0.2.2-rc.5',
   pi: '1.5.2',
@@ -113,6 +140,7 @@ const versions: Record<ManagedInstallKind, string> = {
   antigravity: antigravityCliVersion,
   gemini: '0.73.0',
   mimo: mimoCliVersion,
+  'qwen-code': '0.30.9',
 };
 const piHashes: Record<string, string> = {
   'darwin-arm64': '56b5e194d485ced555667b8ba3276157a8272e9ecde9e001e428af80985bdd9b',
@@ -179,7 +207,9 @@ function managedEntry(kind: Exclude<ManagedInstallKind, 'mimo'>, root: string): 
       ? '@deepseek-ai/dsh/lib/bin.js'
       : kind === 'gemini'
         ? '@google/gemini-cli/bundle/gemini.js'
-        : 'openclaw/openclaw.mjs';
+        : kind === 'qwen-code'
+          ? '@qwen-code/qwen-code/cli-entry.js'
+          : 'openclaw/openclaw.mjs';
   return {
     command: join(root, 'runtime', 'node_modules', 'node', 'bin', windows ? 'node.exe' : 'node'),
     args: [join(root, 'node_modules', script)],
@@ -393,7 +423,7 @@ export async function installPluginPackage(
 }
 
 function usesPrivateNode(kind: InstallKind) {
-  return kind === 'dsh' || kind === 'gemini' || kind === 'openclaw';
+  return kind === 'dsh' || kind === 'gemini' || kind === 'qwen-code' || kind === 'openclaw';
 }
 
 async function installPackage(
@@ -461,7 +491,13 @@ async function installPackage(
       true,
     );
     const packageName =
-      kind === 'dsh' ? '@deepseek-ai/dsh' : kind === 'gemini' ? '@google/gemini-cli' : 'openclaw';
+      kind === 'dsh'
+        ? '@deepseek-ai/dsh'
+        : kind === 'gemini'
+          ? '@google/gemini-cli'
+          : kind === 'qwen-code'
+            ? '@qwen-code/qwen-code'
+            : 'openclaw';
     await installWith(managedEntry(kind, stage).command, stage, [
       packageName + '@' + versions[kind],
     ]);
@@ -531,7 +567,8 @@ async function inspectHarness(kind: InstallKind, entry: Entry, signal?: AbortSig
       kind === 'dsh' ||
       kind === 'antigravity' ||
       kind === 'gemini' ||
-      kind === 'mimo'
+      kind === 'mimo' ||
+      kind === 'qwen-code'
     ) {
       return await withPrivateTempDirectory(async (cwd) => {
         const env = installEnvironment(cwd);
@@ -865,6 +902,12 @@ export function createHarnessInstallations(
           for (const nodeDir of directories)
             yield { command: join(nodeDir, 'node.exe'), args: [script] };
       }
+      if (windows && kind === 'qwen-code') {
+        const script = join(dir, 'node_modules/@qwen-code/qwen-code/cli-entry.js');
+        if (await isLocalRegularFile(script))
+          for (const nodeDir of directories)
+            yield { command: join(nodeDir, 'node.exe'), args: [script] };
+      }
       if (windows && kind === 'pi')
         yield {
           command: process.execPath,
@@ -950,7 +993,8 @@ export function createHarnessInstallations(
       kind !== 'gemini' &&
       kind !== 'mimo' &&
       kind !== 'dsh' &&
-      kind !== 'claude-code'
+      kind !== 'claude-code' &&
+      kind !== 'qwen-code'
         ? kind === 'codex'
           ? versionForStatus(entry.command)
           : probeHarnessVersion(entry)
@@ -988,7 +1032,7 @@ export function createHarnessInstallations(
     signal?: AbortSignal,
   ) {
     const cacheKey = JSON.stringify([kind, versionOnly, entry.command, entry.args]);
-    const revision = await acpEntryIdentity({ ...entry, version: '' });
+    const revision = await acpEntryIdentity({ ...entry, version: '' }, { kind });
     const cached = verifiedProbes.get(cacheKey);
     if (cached && cached.revision === revision) {
       if (now() >= cached.expiresAt && !refreshingProbes.has(cacheKey)) {

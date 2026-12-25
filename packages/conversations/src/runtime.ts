@@ -51,6 +51,8 @@ import {
   ConversationPreparationError,
   createManagedConversationService,
   unconfirmedExecution,
+  preparationTimeout,
+  retryingPreparation,
   backgroundExpired,
 } from './service.js';
 import { messageReferenceMetadata } from './message-references.js';
@@ -286,7 +288,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       profile?.kind === 'codex' ||
       profile?.kind === 'claude-code' ||
       profile?.kind === 'gemini' ||
-      profile?.kind === 'antigravity'
+      profile?.kind === 'antigravity' ||
+      profile?.kind === 'qwen-code'
     )
       return ['ask', 'auto', 'full'];
     return [];
@@ -1825,10 +1828,13 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     const destinations = sidechatRuntimeIds(context, conversation);
     let fileRoots: string[] | undefined;
     const rejectedMessages = new Set<string>();
-    if (codexSidechat) {
+    const timedOutInputs = new Set<string>();
+    if (conversation.purpose === 'history') {
       for (const turn of turns) {
-        if (turn.state === 'failed' && !turn.runId && turn.reason === 'runtime_session_busy')
+        if (turn.state !== 'failed' || turn.runId) continue;
+        if (codexSidechat && turn.reason === 'runtime_session_busy')
           rejectedMessages.add(turn.messageId);
+        if (turn.reason === preparationTimeout) timedOutInputs.add(turn.messageId);
       }
     }
     const canFork =
@@ -1902,6 +1908,10 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           : [];
         return {
           id: m.messageId,
+          ...(m.role === 'user' &&
+            timedOutInputs.has(m.messageId) && {
+              preparationTimedOut: true as const,
+            }),
           ...(m.forkedFromConversationId && {
             forkedFromConversationId: m.forkedFromConversationId,
           }),
@@ -2254,6 +2264,10 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       ...(runAttachments && { runAttachments }),
       status,
       ...(latest ? { turnMessageId: latest.messageId } : {}),
+      ...(latest?.state === 'queued' &&
+        latest.reason === retryingPreparation && {
+          retryingPreparationTurnId: latest.turnId,
+        }),
       ...(latest?.runId ? { runId: latest.runId } : {}),
       ...(failureReason ? { failureReason } : {}),
       userInputRequests: [...questions.values()].map((request) => ({
@@ -2415,7 +2429,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         if (
           (selectedProfile.kind !== 'pi' &&
             selectedProfile.kind !== 'gemini' &&
-            selectedProfile.kind !== 'mimo') ||
+            selectedProfile.kind !== 'mimo' &&
+            selectedProfile.kind !== 'qwen-code') ||
           !(error instanceof ApplicationError || error instanceof ChannelError) ||
           error.code !== 'unavailable'
         )
@@ -3437,6 +3452,8 @@ function harnessSourceLabel(kind: import('@hi-harness/contracts').RuntimeKind): 
       return 'Xiaomi MiMo Code';
     case 'dsh':
       return 'DeepSeek Harness';
+    case 'qwen-code':
+      return 'Qwen Code';
     default:
       return kind;
   }

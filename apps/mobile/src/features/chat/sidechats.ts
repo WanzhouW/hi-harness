@@ -46,6 +46,7 @@ const labels: Record<string, string> = {
   pi: 'Pi',
   gemini: 'Gemini CLI',
   mimo: 'Xiaomi MiMo Code',
+  'qwen-code': 'Qwen Code',
   dsh: 'DeepSeek Harness',
 };
 export function harnessName(kind: string) {

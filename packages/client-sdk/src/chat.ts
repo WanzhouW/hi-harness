@@ -54,6 +54,7 @@ import type {
   MemoryGenerationModelSelection,
 } from '@hi-harness/contracts';
 import type { SyncConnection, SyncOptions } from './sync.js';
+import { cancelTurnPath } from './client.js';
 import { watchChat, type ChatWatchOptions, type ChatSubscription } from './chat-sync.js';
 export type GoalEditResult<T> = T & {
   notificationWarnings?: string[];
@@ -956,6 +957,8 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     ) => request<ChatSnapshot>(path(id) + '/user-input', 'POST', { runId, requestId, answers }),
     steer: (id: string, runId: string, text: string, clientMessageId: string) =>
       request<ChatSnapshot>(path(id) + '/steer', 'POST', { runId, text, clientMessageId }),
+    cancelTurn: (id: string, turnId: string) =>
+      request<import('@hi-harness/contracts').TurnView>(cancelTurnPath(id, turnId), 'POST', {}),
     interrupt: async (id: string) => {
       await request(path(id) + '/interrupt', 'POST', {});
     },

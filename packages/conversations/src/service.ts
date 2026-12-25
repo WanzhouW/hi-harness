@@ -46,7 +46,13 @@ import type {
   MessageReceipt,
   SendMessageInput,
 } from '@hi-harness/contracts';
-import type { ConversationService, DeliverMessageInput, DeliveryReceipt } from './api.js';
+import type {
+  ConditionalExternalMessageOptions,
+  ConversationService,
+  DeliverMessageInput,
+  DeliveryReceipt,
+  ExternalMessageInput,
+} from './api.js';
 import type {
   ConversationDependencies,
   ConversationRunUpdate,
@@ -253,7 +259,8 @@ export class ConversationPreparationError extends Error {
   }
 }
 const terminal = (state: TurnView['state']) => ['succeeded', 'failed', 'cancelled'].includes(state);
-const preparationTimeout = 'Conversation preparation timed out';
+export const retryingPreparation = 'sidechat_preparation_retry';
+export const preparationTimeout = 'Conversation preparation timed out';
 export const unconfirmedExecution = 'Execution ended without a confirmed result';
 export const backgroundExpired = 'background_start_expired';
 export const backgroundBudgetExhausted = 'background_budget_exhausted';
@@ -388,6 +395,7 @@ export function createManagedConversationService(
   const lanes = new Map<string, Promise<void>>();
   // Per-turn signal that stops awaiting known-unsubmitted preparation (authorize/compile).
   const preparationCancels = new Map<string, () => void>();
+  const retryCancels = new Set<() => void>();
   const cancelledPreparation = new Error('Preparation cancelled');
   // Rebuilt from committed state on resume; only unfinished lanes need polling.
   const pending = new Map<
@@ -516,6 +524,83 @@ export function createManagedConversationService(
     );
     await indexTranscriptMessage(state.tx, message);
     await change(state, { type: 'message.created', message: structuredClone(message) });
+    return message;
+  }
+  async function appendExternalMessageInState(
+    state: ConversationRows,
+    { evidenceRefs, ...input }: ExternalMessageInput,
+  ): Promise<MessageView & { speakBudget?: { last2h: number; sinceHuman: number } }> {
+    identifier(input.messageKey);
+    textInput(input.text, 32_000);
+    textInput(input.sourceRef, 1000);
+    await requireConversation(state, input.conversationId);
+    const externalKey = digest([input.conversationId, input.messageKey]);
+    const prefix = `speak:${input.conversationId}:`;
+    if (
+      (await state.get('conversation-deliveries', externalKey)) ||
+      (await state.get('conversation-steering', externalKey)) ||
+      (
+        await state.work({
+          conversationId: input.conversationId,
+          clientMessageId: input.messageKey,
+          limit: 1,
+        })
+      )[0]
+    )
+      throw new ApplicationError('conflict', 'Message key already used for delivery');
+    const previous = await state.get('conversation-external', externalKey);
+    let message: MessageView;
+    if (previous) {
+      if (previous.digest !== digest(input))
+        throw new ApplicationError('conflict', 'External message key reused');
+      message = (await state.message(input.conversationId, previous.messageId))!;
+    } else {
+      message = await append(state, {
+        conversationId: input.conversationId,
+        role: 'system',
+        text: input.text,
+        sourceRef: input.sourceRef,
+        ...(input.transcriptOnly && { transcriptOnly: true }),
+      });
+      await input.beforeCommit?.(state.tx);
+      await state.insert('conversation-external', externalKey, {
+        digest: digest(input),
+        messageId: message.messageId,
+      });
+      if (!input.transcriptOnly && evidenceRefs?.length && input.sourceRef.startsWith(prefix))
+        await reportSidechatResults(state, message, evidenceRefs);
+    }
+    if (input.sourceRef.startsWith(prefix)) {
+      const deadline = performance.now() + 100;
+      const midnight = new Date(message.createdAt);
+      midnight.setHours(0, 0, 0, 0);
+      const dayStart = midnight.toISOString();
+      const recentMessages = await state.messages({ latest: true, limit: 257 });
+      const end = recentMessages.length;
+      const since = new Date(Date.parse(message.createdAt) - 2 * 60 * 60 * 1000).toISOString();
+      let last2h = 0,
+        sinceHuman = 0,
+        sawHuman = false;
+      for (let i = end - 1; i >= 0; i--) {
+        // Optional receipt metadata: omit incomplete counts, including on replay.
+        if (end - i > 256 || performance.now() >= deadline) return message;
+        const row = recentMessages[i]!;
+        if (row.createdAt < dayStart) break;
+        if (row.conversationId !== message.conversationId || row.seq > message.seq) continue;
+        const recent = row.createdAt >= since;
+        if (!recent && sawHuman) break;
+        if (row.role === 'user' && !row.origin) {
+          if (sinceHuman < 5) return message;
+          sawHuman = true;
+        }
+        if (row.sourceRef?.startsWith(prefix)) {
+          if (recent) last2h++;
+          if (!sawHuman) sinceHuman++;
+        }
+      }
+      if (sinceHuman < 5 || performance.now() >= deadline) return message;
+      return { ...message, speakBudget: { last2h, sinceHuman } };
+    }
     return message;
   }
   const sameAuthority = (a: RequestContext, b: RequestContext) =>
@@ -1296,6 +1381,8 @@ export function createManagedConversationService(
       });
       return;
     }
+    const retry = work.phase === 'queued' && work.view.reason === retryingPreparation;
+    if (retry && (dispatchPaused || stopping)) return;
     let runtimeProfileId: string | undefined;
     let scene = 'conversation.prepare';
     let requestPersisted = Boolean(work.view.runId);
@@ -1308,24 +1395,26 @@ export function createManagedConversationService(
     const timeoutMs = deps.preparationTimeoutMs ?? 30_000;
     let preparationStage = '授权校验';
     let stageStartedAt = preparationStartedAt;
-    const timing = createPreparationTiming({ monitorLoop: true });
+    const timing = createPreparationTiming({ monitorLoop: !retry });
     const measurePreparation = <T>(name: string, action: () => Promise<T>) =>
       timing.run(() => observePreparation(name, action));
     let timeout: ReturnType<typeof setTimeout> | undefined;
+    let deadlineError: Error | undefined;
     const preparationTimedOut = new Promise<never>((_, reject) => {
+      // A slow retry keeps its queue position. Do not spawn more overlapping compilers.
+      if (retry) return;
       timeout = setTimeout(() => {
         const timedOutAt = performance.now();
         // 在超时发生时冻结诊断；迟到的准备结果不能改变告警中的现场。
-        reject(
-          new Error(preparationTimeout, {
-            cause: new Error(
-              `会话准备超过总时间预算；超时步骤：${preparationStage}；尚未进入本次执行提交或结果核对\n` +
-                `timeoutMs=${timeoutMs}; elapsedMs=${Math.round(timedOutAt - preparationStartedAt)}; stageElapsedMs=${Math.round(timedOutAt - stageStartedAt)}\n准备动作：${timing.describe(timedOutAt)}\n` +
-                `conversationId=${conversationId}; turnId=${work.view.turnId}; messageId=${work.view.messageId}; runId=${work.view.runId ?? '尚未关联'}\n` +
-                `runtimeProfileId=${runtimeProfileId ?? '尚未解析'}; requestId=${work.origin.requestId}; traceId=${work.origin.traceId}`,
-            ),
-          }),
-        );
+        deadlineError = new Error(preparationTimeout, {
+          cause: new Error(
+            `会话准备超过总时间预算；超时步骤：${preparationStage}；尚未进入本次执行提交或结果核对\n` +
+              `timeoutMs=${timeoutMs}; elapsedMs=${Math.round(timedOutAt - preparationStartedAt)}; stageElapsedMs=${Math.round(timedOutAt - stageStartedAt)}\n准备动作：${timing.describe(timedOutAt)}\n` +
+              `conversationId=${conversationId}; turnId=${work.view.turnId}; messageId=${work.view.messageId}; runId=${work.view.runId ?? '尚未关联'}\n` +
+              `runtimeProfileId=${runtimeProfileId ?? '尚未解析'}; requestId=${work.origin.requestId}; traceId=${work.origin.traceId}`,
+          ),
+        });
+        reject(deadlineError);
       }, timeoutMs);
     });
     preparationTimedOut.catch(() => {});
@@ -1333,6 +1422,7 @@ export function createManagedConversationService(
     const prepare = <T>(step: Promise<T>) =>
       Promise.race([step, preparationCancelled, preparationTimedOut]);
     preparationCancels.set(work.view.turnId, cancelPreparation);
+    if (retry) retryCancels.add(cancelPreparation);
     try {
       await prepare(
         tracedSpan('conversation.prepare.authorize', traceScope(work.origin), () =>
@@ -1726,7 +1816,7 @@ export function createManagedConversationService(
         await accept(context, work.view.turnId, result);
       }
     } catch (error) {
-      // cancelTurn signals only after durably settling the turn as cancelled.
+      // Cancellation settles the turn. Shutdown and pause leave an interrupted retry queued.
       if (error === cancelledPreparation) return;
       const preparationReason =
         error instanceof ConversationPreparationError && error.cause instanceof Error
@@ -1735,6 +1825,22 @@ export function createManagedConversationService(
       await transaction(context, async (state) => {
         const current = (await state.get('conversation-work', work.view.turnId))!;
         if (current.phase === 'settled') return;
+        if (
+          deadlineError &&
+          error === deadlineError &&
+          current.phase === 'queued' &&
+          !current.requestRef &&
+          !current.view.runId &&
+          !current.cancelRequested &&
+          !current.background &&
+          (!current.trigger || current.trigger.kind === 'human') &&
+          (await requireConversation(state, conversationId)).purpose === 'history' &&
+          humanMessage(await state.message(conversationId, current.view.messageId))
+        ) {
+          // Reuse the durable turn and its request key. The next dispatch rechecks authority.
+          await update(state, current, { reason: retryingPreparation });
+          return;
+        }
         if (error instanceof ContinuationUnavailable && current.requestRef && !current.view.runId) {
           await deleteWorkRequest(state.tx, current.view.turnId);
           delete current.requestRef;
@@ -1771,6 +1877,7 @@ export function createManagedConversationService(
       timing.stop();
       if (timeout) clearTimeout(timeout);
       preparationCancels.delete(work.view.turnId);
+      retryCancels.delete(cancelPreparation);
     }
   }
   function tick() {
@@ -3603,79 +3710,15 @@ export function createManagedConversationService(
         const record = await state.get(sidechatHandoffCollection, conversationId);
         return record && sidechatHandoffView(record);
       }),
-    appendExternalMessage(context, { evidenceRefs, ...input }) {
-      identifier(input.messageKey);
-      textInput(input.text, 32_000);
-      textInput(input.sourceRef, 1000);
+    appendExternalMessage(context, input) {
+      return transaction(context, (state) => appendExternalMessageInState(state, input));
+    },
+    appendExternalMessageIf(context, options: ConditionalExternalMessageOptions) {
       return transaction(context, async (state) => {
-        await requireConversation(state, input.conversationId);
-        const externalKey = digest([input.conversationId, input.messageKey]);
-        const prefix = `speak:${input.conversationId}:`;
-        if (
-          (await state.get('conversation-deliveries', externalKey)) ||
-          (await state.get('conversation-steering', externalKey)) ||
-          (
-            await state.work({
-              conversationId: input.conversationId,
-              clientMessageId: input.messageKey,
-              limit: 1,
-            })
-          )[0]
-        )
-          throw new ApplicationError('conflict', 'Message key already used for delivery');
-        const previous = await state.get('conversation-external', externalKey);
-        let message: MessageView;
-        if (previous) {
-          if (previous.digest !== digest(input))
-            throw new ApplicationError('conflict', 'External message key reused');
-          message = (await state.message(input.conversationId, previous.messageId))!;
-        } else {
-          message = await append(state, {
-            conversationId: input.conversationId,
-            role: 'system',
-            text: input.text,
-            sourceRef: input.sourceRef,
-            ...(input.transcriptOnly && { transcriptOnly: true }),
-          });
-          await input.beforeCommit?.(state.tx);
-          await state.insert('conversation-external', externalKey, {
-            digest: digest(input),
-            messageId: message.messageId,
-          });
-          if (!input.transcriptOnly && evidenceRefs?.length && input.sourceRef.startsWith(prefix))
-            await reportSidechatResults(state, message, evidenceRefs);
-        }
-        if (input.sourceRef.startsWith(prefix)) {
-          const deadline = performance.now() + 100;
-          const midnight = new Date(message.createdAt);
-          midnight.setHours(0, 0, 0, 0);
-          const dayStart = midnight.toISOString();
-          const recentMessages = await state.messages({ latest: true, limit: 257 });
-          const end = recentMessages.length;
-          const since = new Date(Date.parse(message.createdAt) - 2 * 60 * 60 * 1000).toISOString();
-          let last2h = 0,
-            sinceHuman = 0,
-            sawHuman = false;
-          for (let i = end - 1; i >= 0; i--) {
-            // Optional receipt metadata: omit incomplete counts, including on replay.
-            if (end - i > 256 || performance.now() >= deadline) return message;
-            const row = recentMessages[i]!;
-            if (row.createdAt < dayStart) break;
-            if (row.conversationId !== message.conversationId || row.seq > message.seq) continue;
-            const recent = row.createdAt >= since;
-            if (!recent && sawHuman) break;
-            if (row.role === 'user' && !row.origin) {
-              if (sinceHuman < 5) return message;
-              sawHuman = true;
-            }
-            if (row.sourceRef?.startsWith(prefix)) {
-              if (recent) last2h++;
-              if (!sawHuman) sinceHuman++;
-            }
-          }
-          if (sinceHuman < 5 || performance.now() >= deadline) return message;
-          return { ...message, speakBudget: { last2h, sinceHuman } };
-        }
+        const input = await options.prepare(state.tx);
+        if (!input) return null;
+        const message = await appendExternalMessageInState(state, input);
+        await options.onAppended?.(state.tx, message);
         return message;
       });
     },
@@ -3689,6 +3732,7 @@ export function createManagedConversationService(
     async tryPauseDispatch(isIdle) {
       if (closed || stopping || dispatchPaused || !isIdle()) return false;
       dispatchPaused = true;
+      for (const cancel of retryCancels) cancel();
       await Promise.allSettled([...lanes.values()]);
       if (!stopping && isIdle()) return true;
       dispatchPaused = false;
@@ -3698,6 +3742,7 @@ export function createManagedConversationService(
     close() {
       return (closing ??= (async () => {
         stopping = true;
+        for (const cancel of retryCancels) cancel();
         titleShutdown.abort();
         clearInterval(timer);
         try {
